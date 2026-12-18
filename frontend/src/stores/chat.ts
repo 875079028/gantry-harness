@@ -1,0 +1,393 @@
+import { create } from 'zustand';
+import { api } from '../api/client';
+import { openStream } from '../api/sse';
+import type {
+  Block,
+  Conversation,
+  Message,
+  ModelConfig,
+  RunInfo,
+  SSEEnvelope,
+  UploadedFile,
+} from '../api/types';
+
+export type RunStatus = 'idle' | 'running' | 'waiting_user';
+
+interface ChatState {
+  conversations: Conversation[];
+  activeId: number | null;
+  messages: Message[];
+  models: ModelConfig[];
+  runStatus: RunStatus;
+  loadingMessages: boolean;
+
+  loadConversations: () => Promise<void>;
+  loadModels: () => Promise<void>;
+  createConversation: () => Promise<number | null>;
+  selectConversation: (id: number) => Promise<void>;
+  deleteConversation: (id: number) => Promise<void>;
+  switchModel: (modelId: number) => Promise<void>;
+  send: (content: string, attachments?: UploadedFile[]) => Promise<void>;
+  stop: () => Promise<void>;
+  resumeInterrupt: (
+    interruptId: string,
+    decision: 'approve' | 'reject' | 'edit' | 'answer',
+    extra?: { answer?: string; edited_args?: Record<string, unknown> },
+  ) => Promise<void>;
+  newChat: () => void;
+}
+
+let controller: AbortController | null = null;
+let streamConvId: number | null = null;
+
+function closeCurrentStream() {
+  controller?.abort();
+  controller = null;
+  streamConvId = null;
+}
+
+/** Apply one SSE event to the last assistant message of the active conversation. */
+function applyEvent(
+  set: (fn: (s: ChatState) => Partial<ChatState>) => void,
+  get: () => ChatState,
+  convId: number,
+  ev: SSEEnvelope,
+) {
+  if (get().activeId !== convId || streamConvId !== convId) return;
+
+  const patchAssistant = (fn: (m: Message) => Message) => {
+    set((s) => {
+      const messages = [...s.messages];
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role === 'assistant') {
+          messages[i] = fn(messages[i]);
+          break;
+        }
+      }
+      return { messages };
+    });
+  };
+
+  const patchBlocks = (fn: (blocks: Block[]) => Block[]) => {
+    patchAssistant((m) => ({ ...m, blocks_json: fn(m.blocks_json ?? []) }));
+  };
+
+  const upsertText = (blockId: string, type: 'reasoning' | 'text', text: string) => {
+    patchBlocks((blocks) => {
+      const idx = blocks.findIndex((b) => b.id === blockId);
+      if (idx >= 0) {
+        const next = [...blocks];
+        const block = next[idx];
+        if (block.type === 'reasoning' || block.type === 'text') {
+          next[idx] = { ...block, text: block.text + text };
+        }
+        return next;
+      }
+      return [...blocks, { id: blockId, type, text } as Block];
+    });
+  };
+
+  const patchBlock = (blockId: string, patch: Partial<Block>) => {
+    patchBlocks((blocks) =>
+      blocks.map((b) => (b.id === blockId ? ({ ...b, ...patch } as Block) : b)),
+    );
+  };
+
+  switch (ev.type) {
+    case 'run_started':
+      set(() => ({ runStatus: 'running' }));
+      patchAssistant((m) => ({ ...m, id: ev.payload.message_id }));
+      break;
+    case 'reasoning_delta':
+      upsertText(ev.payload.block_id, 'reasoning', ev.payload.text);
+      break;
+    case 'content_delta':
+      upsertText(ev.payload.block_id, 'text', ev.payload.text);
+      break;
+    case 'tool_call_start':
+      patchBlocks((blocks) => [
+        ...blocks,
+        {
+          id: ev.payload.block_id,
+          type: 'tool',
+          tool_call_id: ev.payload.tool_call_id,
+          name: ev.payload.name,
+          kind: ev.payload.kind,
+          args: ev.payload.args,
+          status: 'running',
+        },
+      ]);
+      break;
+    case 'tool_call_end':
+      patchBlock(ev.payload.block_id, {
+        status: ev.payload.status,
+        result: ev.payload.result_summary,
+        duration_ms: ev.payload.duration_ms,
+      } as Partial<Block>);
+      break;
+    case 'plan_update':
+      patchBlocks((blocks) => {
+        const idx = blocks.findIndex((b) => b.id === ev.payload.block_id);
+        if (idx >= 0) {
+          const next = [...blocks];
+          next[idx] = { ...next[idx], todos: ev.payload.todos } as Block;
+          return next;
+        }
+        return [...blocks, { id: ev.payload.block_id, type: 'plan', todos: ev.payload.todos }];
+      });
+      break;
+    case 'subagent_start':
+      patchBlocks((blocks) => [
+        ...blocks,
+        {
+          id: ev.payload.block_id,
+          type: 'subagent',
+          tool_call_id: ev.payload.block_id,
+          name: ev.payload.name,
+          description: ev.payload.description,
+          status: 'running',
+        },
+      ]);
+      break;
+    case 'interrupt':
+      set(() => ({ runStatus: 'waiting_user' }));
+      patchBlocks((blocks) => [
+        ...blocks,
+        { id: `intr-${ev.payload.interrupt_id}`, ...ev.payload, resolved: false } as Block,
+      ]);
+      break;
+    case 'interrupt_resolved':
+      patchBlocks((blocks) =>
+        blocks.map((b) =>
+          b.type === 'interrupt' && b.interrupt_id === ev.payload.interrupt_id
+            ? { ...b, resolved: true, decision: ev.payload.decision }
+            : b,
+        ),
+      );
+      break;
+    case 'run_done':
+      set(() => ({ runStatus: 'idle' }));
+      patchAssistant((m) => ({ ...m, status: 'done', usage_json: ev.payload.usage }));
+      void get().loadConversations();
+      break;
+    case 'run_stopped':
+      set(() => ({ runStatus: 'idle' }));
+      patchAssistant((m) => ({
+        ...m,
+        status: 'stopped',
+        blocks_json: (m.blocks_json ?? []).map((b) =>
+          (b.type === 'tool' || b.type === 'subagent') && b.status === 'running'
+            ? { ...b, status: 'stopped' }
+            : b,
+        ),
+      }));
+      break;
+    case 'run_error':
+      set(() => ({ runStatus: 'idle' }));
+      patchAssistant((m) => ({
+        ...m,
+        status: 'error',
+        error: ev.payload.message,
+        blocks_json: (m.blocks_json ?? []).map((b) =>
+          (b.type === 'tool' || b.type === 'subagent') && b.status === 'running'
+            ? { ...b, status: 'error' }
+            : b,
+        ),
+      }));
+      break;
+  }
+}
+
+export const useChat = create<ChatState>((set, get) => {
+  const attach = (convId: number, url: string, method: 'GET' | 'POST', body?: unknown) => {
+    closeCurrentStream();
+    controller = new AbortController();
+    streamConvId = convId;
+    openStream({
+      url,
+      method,
+      body,
+      signal: controller.signal,
+      onEvent: (ev) => applyEvent(set, get, convId, ev),
+      onError: () => {
+        // Connection dropped but the server run may still be alive: reattach once.
+        if (streamConvId === convId && get().runStatus !== 'idle') {
+          window.setTimeout(() => {
+            if (get().activeId === convId && get().runStatus !== 'idle') {
+              attach(convId, `/conversations/${convId}/stream`, 'GET');
+            }
+          }, 1000);
+        }
+      },
+      onClose: () => {
+        if (streamConvId === convId) streamConvId = null;
+      },
+    });
+  };
+
+  return {
+    conversations: [],
+    activeId: null,
+    messages: [],
+    models: [],
+    runStatus: 'idle',
+    loadingMessages: false,
+
+    loadConversations: async () => {
+      const conversations = await api<Conversation[]>('/conversations');
+      set({ conversations });
+    },
+
+    loadModels: async () => {
+      const models = await api<ModelConfig[]>('/model-configs?kind=chat');
+      set({ models });
+    },
+
+    createConversation: async () => {
+      const defaultModel = get().models.find((m) => m.is_default);
+      const conv = await api<Conversation>('/conversations', {
+        method: 'POST',
+        body: JSON.stringify({ model_config_id: defaultModel?.id ?? null }),
+      });
+      set((s) => ({ conversations: [conv, ...s.conversations] }));
+      await get().selectConversation(conv.id);
+      return conv.id;
+    },
+
+    selectConversation: async (id) => {
+      if (get().activeId === id) return;
+      closeCurrentStream();
+      set({ activeId: id, messages: [], runStatus: 'idle', loadingMessages: true });
+      try {
+        const [messages, run] = await Promise.all([
+          api<Message[]>(`/conversations/${id}/messages`),
+          api<RunInfo | null>(`/conversations/${id}/run`),
+        ]);
+        if (get().activeId !== id) return;
+        set({ messages, loadingMessages: false });
+        if (run && (run.status === 'running' || run.status === 'waiting_user')) {
+          set({ runStatus: run.status === 'waiting_user' ? 'waiting_user' : 'running' });
+          const last = messages[messages.length - 1];
+          if (!last || last.role !== 'assistant' || last.status !== 'running') {
+            set((s) => ({
+              messages: [
+                ...s.messages,
+                {
+                  id: run.message_id ?? -Date.now(),
+                  conversation_id: id,
+                  seq: (last?.seq ?? 0) + 1,
+                  role: 'assistant',
+                  content: '',
+                  blocks_json: [],
+                  status: 'running',
+                  usage_json: null,
+                  created_at: new Date().toISOString(),
+                },
+              ],
+            }));
+          }
+          attach(id, `/conversations/${id}/stream`, 'GET');
+        }
+      } catch {
+        set({ loadingMessages: false });
+      }
+    },
+
+    deleteConversation: async (id) => {
+      await api(`/conversations/${id}`, { method: 'DELETE' });
+      if (get().activeId === id) {
+        closeCurrentStream();
+        set({ activeId: null, messages: [], runStatus: 'idle' });
+      }
+      set((s) => ({ conversations: s.conversations.filter((c) => c.id !== id) }));
+    },
+
+    switchModel: async (modelId) => {
+      const id = get().activeId;
+      if (!id) return;
+      const conv = await api<Conversation>(`/conversations/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ model_config_id: modelId }),
+      });
+      set((s) => ({
+        conversations: s.conversations.map((c) => (c.id === id ? conv : c)),
+      }));
+    },
+
+    send: async (content, attachments = []) => {
+      const text = content.trim();
+      if (!text || get().runStatus !== 'idle') return;
+      let id = get().activeId;
+      if (id === null) {
+        id = await get().createConversation();
+        if (id === null) return;
+      }
+      const seq = (get().messages[get().messages.length - 1]?.seq ?? 0) + 1;
+      const now = new Date().toISOString();
+      const files = attachments.map(({ id: fid, name, mime, kind, size }) => ({
+        id: fid,
+        name,
+        mime,
+        kind,
+        size,
+      }));
+      set((s) => ({
+        runStatus: 'running',
+        messages: [
+          ...s.messages,
+          {
+            id: -Date.now(),
+            conversation_id: id!,
+            seq,
+            role: 'user',
+            content: text,
+            blocks_json: files.length
+              ? [{ id: 'att', type: 'attachments', files }]
+              : null,
+            status: 'done',
+            usage_json: null,
+            created_at: now,
+          },
+          {
+            id: -Date.now() - 1,
+            conversation_id: id!,
+            seq: seq + 1,
+            role: 'assistant',
+            content: '',
+            blocks_json: [],
+            status: 'running',
+            usage_json: null,
+            created_at: now,
+          },
+        ],
+      }));
+      attach(id, `/conversations/${id}/chat`, 'POST', {
+        content: text,
+        attachments: files,
+      });
+    },
+
+    stop: async () => {
+      const id = get().activeId;
+      if (!id) return;
+      await api(`/conversations/${id}/stop`, { method: 'POST' });
+    },
+
+    resumeInterrupt: async (interruptId, decision, extra) => {
+      const id = get().activeId;
+      if (!id) return;
+      set({ runStatus: 'running' });
+      attach(id, `/conversations/${id}/resume`, 'POST', {
+        interrupt_id: interruptId,
+        decision,
+        answer: extra?.answer ?? null,
+        edited_args: extra?.edited_args ?? null,
+      });
+    },
+
+    newChat: () => {
+      closeCurrentStream();
+      set({ activeId: null, messages: [], runStatus: 'idle' });
+    },
+  };
+});

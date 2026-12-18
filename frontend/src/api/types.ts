@@ -1,0 +1,218 @@
+// Shared API types mirroring backend schemas + the SSE block protocol.
+
+export interface User {
+  id: number;
+  username: string;
+  role: 'admin' | 'member';
+  created_at: string;
+}
+
+export interface TokenPair {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  user: User;
+}
+
+export interface ModelConfig {
+  id: number;
+  kind: 'chat' | 'embedding';
+  name: string;
+  base_url: string;
+  api_key_masked: string;
+  model_name: string;
+  params_json: Record<string, unknown>;
+  embed_dim: number | null;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModelTestResult {
+  ok: boolean;
+  latency_ms: number;
+  detail: string;
+  embed_dim: number | null;
+}
+
+export interface Conversation {
+  id: number;
+  title: string;
+  model_config_id: number | null;
+  created_at: string;
+  last_message_at: string | null;
+}
+
+export type BlockStatus = 'running' | 'ok' | 'error' | 'stopped';
+
+export interface TodoItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
+}
+
+export interface ApprovalRequest {
+  tool_name: string;
+  args: Record<string, unknown>;
+  description?: string;
+}
+
+interface BlockBase {
+  id: string;
+  parent_block_id?: string;
+}
+
+export type Block =
+  | (BlockBase & { type: 'reasoning'; text: string })
+  | (BlockBase & { type: 'text'; text: string })
+  | (BlockBase & {
+      type: 'tool';
+      tool_call_id: string;
+      name: string;
+      kind: string;
+      args: Record<string, unknown>;
+      status: BlockStatus;
+      result?: string;
+      result_truncated?: boolean;
+      duration_ms?: number;
+    })
+  | (BlockBase & { type: 'plan'; todos: TodoItem[] })
+  | (BlockBase & {
+      type: 'subagent';
+      tool_call_id: string;
+      name: string;
+      description: string;
+      status: BlockStatus;
+      result?: string;
+      duration_ms?: number;
+    })
+  | (BlockBase & {
+      type: 'interrupt';
+      interrupt_id: string;
+      kind: 'user_input' | 'tool_approval';
+      prompt?: string;
+      requests?: ApprovalRequest[];
+      resolved: boolean;
+      decision?: string | null;
+      answer?: string;
+    })
+  | (BlockBase & { type: 'attachments'; files: UploadedFile[] });
+
+export type MessageStatus = 'running' | 'done' | 'stopped' | 'error';
+
+export interface Message {
+  id: number;
+  conversation_id: number;
+  seq: number;
+  role: 'user' | 'assistant';
+  content: string;
+  blocks_json: Block[] | null;
+  status: MessageStatus;
+  usage_json: { input_tokens: number; output_tokens: number; total_tokens: number } | null;
+  created_at: string;
+  /** Client-side only: error text for failed runs. */
+  error?: string;
+}
+
+export interface RunInfo {
+  id: number;
+  conversation_id: number;
+  message_id: number | null;
+  status: 'running' | 'waiting_user' | 'done' | 'stopped' | 'error';
+  error: string | null;
+  started_at: string;
+  ended_at: string | null;
+}
+
+export interface SystemSettings {
+  registration_open: boolean;
+}
+
+export interface UploadedFile {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: 'image' | 'document';
+}
+
+export interface Skill {
+  id: number;
+  name: string;
+  description: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type McpTransport = 'stdio' | 'sse' | 'streamable_http';
+
+export interface McpServer {
+  id: number;
+  name: string;
+  transport: McpTransport;
+  config_json: {
+    command?: string;
+    args?: string[];
+    env?: Record<string, string>;
+    url?: string;
+    headers?: Record<string, string>;
+  };
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface McpTestResult {
+  ok: boolean;
+  tools: string[];
+  detail: string;
+}
+
+// ---------- SSE protocol ----------
+
+export type SSEEvent =
+  | { type: 'run_started'; payload: { message_id: number } }
+  | { type: 'reasoning_delta'; payload: { block_id: string; text: string } }
+  | { type: 'content_delta'; payload: { block_id: string; text: string } }
+  | {
+      type: 'tool_call_start';
+      payload: {
+        block_id: string;
+        tool_call_id: string;
+        name: string;
+        kind: string;
+        args: Record<string, unknown>;
+      };
+    }
+  | {
+      type: 'tool_call_end';
+      payload: {
+        block_id: string;
+        status: 'ok' | 'error';
+        result_summary: string;
+        duration_ms: number;
+      };
+    }
+  | { type: 'plan_update'; payload: { block_id: string; todos: TodoItem[] } }
+  | {
+      type: 'subagent_start';
+      payload: { block_id: string; name: string; description: string };
+    }
+  | {
+      type: 'interrupt';
+      payload: {
+        interrupt_id: string;
+        kind: 'user_input' | 'tool_approval';
+        prompt?: string;
+        requests?: ApprovalRequest[];
+      };
+    }
+  | {
+      type: 'interrupt_resolved';
+      payload: { interrupt_id: string; decision: string };
+    }
+  | { type: 'run_done'; payload: { usage: Message['usage_json'] } }
+  | { type: 'run_stopped'; payload: Record<string, never> }
+  | { type: 'run_error'; payload: { message: string } };
+
+export type SSEEnvelope = SSEEvent & { run_id: number; seq: number; ts: number };

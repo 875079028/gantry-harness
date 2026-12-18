@@ -1,0 +1,379 @@
+import {
+  DeleteOutlined,
+  EditOutlined,
+  ExperimentOutlined,
+  PlusOutlined,
+  StarFilled,
+  StarOutlined,
+} from '@ant-design/icons';
+import {
+  Button,
+  Card,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Switch,
+  Table,
+  Tabs,
+  Tag,
+  Tooltip,
+  message,
+  notification,
+} from 'antd';
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '../api/client';
+import type { ModelConfig, ModelTestResult, SystemSettings } from '../api/types';
+import { useAuth } from '../stores/auth';
+import { useChat } from '../stores/chat';
+
+interface ConfigFormValues {
+  kind: 'chat' | 'embedding';
+  name: string;
+  base_url: string;
+  api_key?: string;
+  model_name: string;
+  embed_dim?: number;
+  params_json?: string;
+  is_default: boolean;
+}
+
+function ModelConfigTab() {
+  const user = useAuth((s) => s.user);
+  const loadModels = useChat((s) => s.loadModels);
+  const isAdmin = user?.role === 'admin';
+  const [configs, setConfigs] = useState<ModelConfig[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<ModelConfig | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [testingId, setTestingId] = useState<number | null>(null);
+  const [form] = Form.useForm<ConfigFormValues>();
+  const kind = Form.useWatch('kind', form);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      setConfigs(await api<ModelConfig[]>('/model-configs'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const openCreate = () => {
+    setEditing(null);
+    form.resetFields();
+    form.setFieldsValue({ kind: 'chat', is_default: configs.length === 0 });
+    setModalOpen(true);
+  };
+
+  const openEdit = (record: ModelConfig) => {
+    setEditing(record);
+    form.setFieldsValue({
+      kind: record.kind,
+      name: record.name,
+      base_url: record.base_url,
+      api_key: undefined,
+      model_name: record.model_name,
+      embed_dim: record.embed_dim ?? undefined,
+      params_json: Object.keys(record.params_json).length
+        ? JSON.stringify(record.params_json, null, 2)
+        : undefined,
+      is_default: record.is_default,
+    });
+    setModalOpen(true);
+  };
+
+  const save = async () => {
+    const values = await form.validateFields();
+    let params: Record<string, unknown> = {};
+    if (values.params_json?.trim()) {
+      try {
+        params = JSON.parse(values.params_json);
+      } catch {
+        message.error('模型参数不是合法 JSON');
+        return;
+      }
+    }
+    setSaving(true);
+    try {
+      const payload = {
+        kind: values.kind,
+        name: values.name,
+        base_url: values.base_url,
+        model_name: values.model_name,
+        params_json: params,
+        embed_dim: values.kind === 'embedding' ? values.embed_dim : null,
+        is_default: values.is_default,
+        ...(values.api_key ? { api_key: values.api_key } : {}),
+      };
+      if (editing) {
+        await api(`/model-configs/${editing.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+      } else {
+        if (!values.api_key) {
+          message.error('请填写 API Key');
+          return;
+        }
+        await api('/model-configs', { method: 'POST', body: JSON.stringify(payload) });
+      }
+      message.success(editing ? '已保存' : '已添加');
+      setModalOpen(false);
+      await refresh();
+      await loadModels();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runTest = async (record: ModelConfig) => {
+    setTestingId(record.id);
+    try {
+      const result = await api<ModelTestResult>(`/model-configs/${record.id}/test`, {
+        method: 'POST',
+      });
+      notification[result.ok ? 'success' : 'error']({
+        message: result.ok ? `${record.name} 连通正常` : `${record.name} 连通失败`,
+        description: (
+          <div style={{ fontSize: 12 }}>
+            <div>耗时 {result.latency_ms} ms</div>
+            {result.embed_dim && <div>向量维度 {result.embed_dim}</div>}
+            <div style={{ color: '#9ca3af', wordBreak: 'break-all' }}>{result.detail}</div>
+          </div>
+        ),
+        placement: 'bottomRight',
+      });
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '测试失败');
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const setDefault = async (record: ModelConfig) => {
+    await api(`/model-configs/${record.id}/default`, { method: 'POST' });
+    message.success(`已将 ${record.name} 设为默认${record.kind === 'chat' ? '对话' : ' Embedding'}模型`);
+    await refresh();
+    await loadModels();
+  };
+
+  const remove = async (record: ModelConfig) => {
+    try {
+      await api(`/model-configs/${record.id}`, { method: 'DELETE' });
+      message.success('已删除');
+      await refresh();
+      await loadModels();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '删除失败');
+    }
+  };
+
+  return (
+    <>
+      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
+        <span style={{ color: '#9ca3af', fontSize: 13 }}>
+          对话模型用于聊天；Embedding 模型用于后续知识库检索。API Key 加密存储。
+        </span>
+        {isAdmin && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            添加模型
+          </Button>
+        )}
+      </div>
+      <Table<ModelConfig>
+        rowKey="id"
+        loading={loading}
+        dataSource={configs}
+        pagination={false}
+        columns={[
+          {
+            title: '名称',
+            dataIndex: 'name',
+            render: (name: string, record) => (
+              <Space>
+                <span style={{ fontWeight: 500 }}>{name}</span>
+                {record.is_default && <Tag color="purple">默认</Tag>}
+              </Space>
+            ),
+          },
+          {
+            title: '类型',
+            dataIndex: 'kind',
+            width: 110,
+            render: (kind: string) =>
+              kind === 'chat' ? <Tag color="blue">对话</Tag> : <Tag color="cyan">Embedding</Tag>,
+          },
+          { title: '模型', dataIndex: 'model_name', render: (v: string) => <code>{v}</code> },
+          { title: 'Base URL', dataIndex: 'base_url', ellipsis: true },
+          { title: 'API Key', dataIndex: 'api_key_masked', width: 120 },
+          {
+            title: '维度',
+            dataIndex: 'embed_dim',
+            width: 80,
+            render: (v: number | null) => v ?? '-',
+          },
+          {
+            title: '操作',
+            width: isAdmin ? 260 : 90,
+            render: (_, record) => (
+              <Space size={4}>
+                <Tooltip title="连通性测试">
+                  <Button
+                    size="small"
+                    icon={<ExperimentOutlined />}
+                    loading={testingId === record.id}
+                    onClick={() => void runTest(record)}
+                  />
+                </Tooltip>
+                {isAdmin && (
+                  <>
+                    <Tooltip title={record.is_default ? '已是默认' : '设为默认'}>
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={
+                          record.is_default ? (
+                            <StarFilled style={{ color: '#f59e0b' }} />
+                          ) : (
+                            <StarOutlined />
+                          )
+                        }
+                        onClick={() => void setDefault(record)}
+                      />
+                    </Tooltip>
+                    <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(record)} />
+                    <Popconfirm title="删除该模型配置？" onConfirm={() => void remove(record)}>
+                      <Button size="small" danger icon={<DeleteOutlined />} />
+                    </Popconfirm>
+                  </>
+                )}
+              </Space>
+            ),
+          },
+        ]}
+      />
+      <Modal
+        title={editing ? '编辑模型' : '添加模型'}
+        open={modalOpen}
+        onCancel={() => setModalOpen(false)}
+        onOk={() => void save()}
+        confirmLoading={saving}
+        width={560}
+        destroyOnClose
+      >
+        <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
+          <Form.Item name="kind" label="类型" rules={[{ required: true }]}>
+            <Select
+              disabled={!!editing}
+              options={[
+                { value: 'chat', label: '对话模型' },
+                { value: 'embedding', label: 'Embedding 模型' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="name" label="显示名称" rules={[{ required: true, message: '请输入名称' }]}>
+            <Input placeholder="如：DeepSeek-V3" />
+          </Form.Item>
+          <Form.Item name="base_url" label="Base URL" rules={[{ required: true, message: '请输入 Base URL' }]}>
+            <Input placeholder="https://api.deepseek.com/v1" />
+          </Form.Item>
+          <Form.Item
+            name="api_key"
+            label="API Key"
+            rules={editing ? [] : [{ required: true, message: '请输入 API Key' }]}
+          >
+            <Input.Password
+              placeholder={editing ? '留空保持不变' : 'sk-...'}
+              autoComplete="new-password"
+            />
+          </Form.Item>
+          <Form.Item name="model_name" label="模型名" rules={[{ required: true, message: '请输入模型名' }]}>
+            <Input placeholder="deepseek-chat / text-embedding-v3" />
+          </Form.Item>
+          {kind === 'embedding' && (
+            <Form.Item
+              name="embed_dim"
+              label="向量维度"
+              rules={[{ required: true, message: 'Embedding 模型必须填写维度' }]}
+              extra="更换不同维度的 Embedding 模型后，知识库需要重建索引"
+            >
+              <InputNumber min={1} style={{ width: '100%' }} placeholder="如 1024 / 1536" />
+            </Form.Item>
+          )}
+          <Form.Item name="params_json" label="模型参数（JSON，可选）">
+            <Input.TextArea rows={3} placeholder='{"temperature": 0.7}' style={{ fontFamily: 'monospace' }} />
+          </Form.Item>
+          <Form.Item name="is_default" label="设为默认" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </>
+  );
+}
+
+function SystemTab() {
+  const [settings, setSettings] = useState<SystemSettings | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    api<SystemSettings>('/settings').then(setSettings).catch(() => undefined);
+  }, []);
+
+  const toggleRegistration = async (open: boolean) => {
+    setSaving(true);
+    try {
+      setSettings(await api<SystemSettings>('/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ registration_open: open }),
+      }));
+      message.success(open ? '已开放注册' : '已关闭注册');
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card style={{ maxWidth: 560 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div>
+          <div style={{ fontWeight: 500 }}>开放注册</div>
+          <div style={{ color: '#9ca3af', fontSize: 12 }}>关闭后，登录页不再允许新用户注册</div>
+        </div>
+        <Switch
+          checked={settings?.registration_open ?? true}
+          loading={saving || settings === null}
+          onChange={toggleRegistration}
+        />
+      </div>
+    </Card>
+  );
+}
+
+export default function SettingsPage() {
+  const user = useAuth((s) => s.user);
+  const items = [
+    { key: 'models', label: '模型配置', children: <ModelConfigTab /> },
+    ...(user?.role === 'admin'
+      ? [{ key: 'system', label: '系统设置', children: <SystemTab /> }]
+      : []),
+  ];
+  return (
+    <Card>
+      <Tabs items={items} />
+    </Card>
+  );
+}

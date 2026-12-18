@@ -1,0 +1,264 @@
+"""Conversation / message CRUD + chat SSE / stop / resume endpoints."""
+
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.deps import get_current_user
+from app.db import get_db
+from app.models import (
+    Conversation,
+    Message,
+    ModelConfig,
+    ModelKind,
+    Run,
+    User,
+)
+from app.schemas import (
+    ChatRequest,
+    ConversationCreate,
+    ConversationOut,
+    ConversationUpdate,
+    MessageOut,
+    ResumeRequest,
+    RunOut,
+)
+from app.services.chat import (
+    resume_run,
+    sse_events,
+    start_chat,
+    thread_id,
+)
+
+router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "X-Accel-Buffering": "no",  # disable nginx buffering
+    "Connection": "keep-alive",
+}
+
+
+async def _get_owned(
+    db: AsyncSession, conversation_id: int, user: User
+) -> Conversation:
+    conv = await db.get(Conversation, conversation_id)
+    if conv is None or conv.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "会话不存在")
+    return conv
+
+
+async def _validate_chat_config(db: AsyncSession, config_id: int) -> None:
+    config = await db.get(ModelConfig, config_id)
+    if config is None or config.kind != ModelKind.CHAT:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "对话模型配置无效")
+
+
+@router.get("", response_model=list[ConversationOut])
+async def list_conversations(
+    db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
+):
+    stmt = (
+        select(Conversation)
+        .where(Conversation.user_id == user.id)
+        .order_by(Conversation.last_message_at.desc().nulls_last(), Conversation.id.desc())
+    )
+    return (await db.scalars(stmt)).all()
+
+
+@router.post("", response_model=ConversationOut, status_code=201)
+async def create_conversation(
+    body: ConversationCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if body.model_config_id is not None:
+        await _validate_chat_config(db, body.model_config_id)
+    conv = Conversation(
+        user_id=user.id, title=body.title, model_config_id=body.model_config_id
+    )
+    db.add(conv)
+    await db.commit()
+    await db.refresh(conv)
+    return conv
+
+
+@router.get("/{conversation_id}", response_model=ConversationOut)
+async def get_conversation(
+    conversation_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return await _get_owned(db, conversation_id, user)
+
+
+@router.patch("/{conversation_id}", response_model=ConversationOut)
+async def update_conversation(
+    conversation_id: int,
+    body: ConversationUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    conv = await _get_owned(db, conversation_id, user)
+    if (
+        body.model_config_id is not None
+        and body.model_config_id != conv.model_config_id
+    ):
+        # Detail rule: never switch models while an answer is in flight.
+        if request.app.state.run_manager.get_active(conv.id) is not None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "回答进行中，不能切换模型，请先停止或等待完成"
+            )
+        await _validate_chat_config(db, body.model_config_id)
+        conv.model_config_id = body.model_config_id
+    if body.title is not None:
+        conv.title = body.title
+    await db.commit()
+    await db.refresh(conv)
+    return conv
+
+
+@router.delete("/{conversation_id}", status_code=204)
+async def delete_conversation(
+    conversation_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    conv = await _get_owned(db, conversation_id, user)
+    if request.app.state.run_manager.get_active(conv.id) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "回答进行中，不能删除会话")
+    await db.execute(delete(Run).where(Run.conversation_id == conv.id))
+    await db.execute(delete(Message).where(Message.conversation_id == conv.id))
+    await db.delete(conv)
+    await db.commit()
+    # Best-effort cleanup of the LangGraph thread.
+    checkpointer = request.app.state.checkpointer
+    deleter = getattr(checkpointer, "adelete_thread", None)
+    if deleter is not None:
+        try:
+            await deleter(thread_id(user.id, conv.id))
+        except Exception:  # noqa: BLE001 - checkpoint cleanup is non-critical
+            pass
+
+
+@router.get("/{conversation_id}/messages", response_model=list[MessageOut])
+async def list_messages(
+    conversation_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _get_owned(db, conversation_id, user)
+    stmt = (
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.seq)
+    )
+    return (await db.scalars(stmt)).all()
+
+
+@router.get("/{conversation_id}/run", response_model=RunOut | None)
+async def get_run_status(
+    conversation_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Latest run state; lets the frontend decide whether to reattach SSE."""
+    await _get_owned(db, conversation_id, user)
+    handle = request.app.state.run_manager.get(conversation_id)
+    if handle is not None:
+        return RunOut(
+            id=handle.run_id,
+            conversation_id=conversation_id,
+            message_id=handle.message_id,
+            status=handle.status,
+            error=None,
+            started_at=datetime.now(timezone.utc),
+            ended_at=None,
+        )
+    return await db.scalar(
+        select(Run)
+        .where(Run.conversation_id == conversation_id)
+        .order_by(Run.id.desc())
+        .limit(1)
+    )
+
+
+@router.post("/{conversation_id}/chat")
+async def chat(
+    conversation_id: int,
+    body: ChatRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    conv = await _get_owned(db, conversation_id, user)
+    handle = await start_chat(
+        request.app.state.factory,
+        request.app.state.run_manager,
+        db,
+        user,
+        conv,
+        body.content,
+        body.attachments,
+    )
+    return StreamingResponse(
+        sse_events(handle), media_type="text/event-stream", headers=SSE_HEADERS
+    )
+
+
+@router.get("/{conversation_id}/stream")
+async def reattach_stream(
+    conversation_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Reattach to an in-flight run (page refresh / reconnect)."""
+    await _get_owned(db, conversation_id, user)
+    handle = request.app.state.run_manager.get_active(conversation_id)
+    if handle is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "当前没有进行中的回答")
+    return StreamingResponse(
+        sse_events(handle), media_type="text/event-stream", headers=SSE_HEADERS
+    )
+
+
+@router.post("/{conversation_id}/stop", status_code=204)
+async def stop_run(
+    conversation_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _get_owned(db, conversation_id, user)
+    stopped = await request.app.state.run_manager.stop(conversation_id)
+    if not stopped:
+        raise HTTPException(status.HTTP_409_CONFLICT, "当前没有进行中的回答")
+
+
+@router.post("/{conversation_id}/resume")
+async def resume(
+    conversation_id: int,
+    body: ResumeRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    conv = await _get_owned(db, conversation_id, user)
+    handle = await resume_run(
+        request.app.state.factory,
+        request.app.state.run_manager,
+        db,
+        user,
+        conv,
+        body,
+    )
+    return StreamingResponse(
+        sse_events(handle), media_type="text/event-stream", headers=SSE_HEADERS
+    )

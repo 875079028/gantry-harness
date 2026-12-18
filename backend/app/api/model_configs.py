@@ -1,0 +1,156 @@
+"""Model configuration CRUD + connectivity test (admin writes, all reads)."""
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.crypto import decrypt_secret, encrypt_secret, mask_secret
+from app.core.deps import get_current_user, require_admin
+from app.db import get_db
+from app.models import Conversation, ModelConfig, User
+from app.schemas import (
+    ModelConfigCreate,
+    ModelConfigOut,
+    ModelConfigUpdate,
+    ModelTestResult,
+)
+from app.services.model_test import test_model
+
+router = APIRouter(prefix="/model-configs", tags=["model-configs"])
+
+
+def _normalize_base_url(url: str) -> str:
+    # Users often paste the full endpoint; the OpenAI SDK appends the path itself.
+    url = url.rstrip("/")
+    for suffix in ("/chat/completions", "/embeddings"):
+        if url.endswith(suffix):
+            url = url[: -len(suffix)]
+    return url
+
+
+def _to_out(config: ModelConfig) -> ModelConfigOut:
+    out = ModelConfigOut.model_validate(config)
+    out.api_key_masked = mask_secret(decrypt_secret(config.api_key_enc))
+    return out
+
+
+async def _get_or_404(db: AsyncSession, config_id: int) -> ModelConfig:
+    config = await db.get(ModelConfig, config_id)
+    if config is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "模型配置不存在")
+    return config
+
+
+async def _clear_default(db: AsyncSession, kind: str, keep_id: int | None = None):
+    stmt = update(ModelConfig).where(ModelConfig.kind == kind)
+    if keep_id is not None:
+        stmt = stmt.where(ModelConfig.id != keep_id)
+    await db.execute(stmt.values(is_default=False))
+
+
+@router.get("", response_model=list[ModelConfigOut])
+async def list_configs(
+    kind: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    stmt = select(ModelConfig).order_by(ModelConfig.id)
+    if kind:
+        stmt = stmt.where(ModelConfig.kind == kind)
+    configs = (await db.scalars(stmt)).all()
+    return [_to_out(c) for c in configs]
+
+
+@router.post("", response_model=ModelConfigOut, status_code=201)
+async def create_config(
+    body: ModelConfigCreate,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    if body.kind == "embedding" and body.embed_dim is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Embedding 模型必须填写向量维度"
+        )
+    config = ModelConfig(
+        kind=body.kind,
+        name=body.name,
+        base_url=_normalize_base_url(body.base_url),
+        api_key_enc=encrypt_secret(body.api_key),
+        model_name=body.model_name,
+        params_json=body.params_json,
+        embed_dim=body.embed_dim,
+        is_default=body.is_default,
+        created_by=admin.id,
+    )
+    db.add(config)
+    await db.flush()
+    if config.is_default:
+        await _clear_default(db, config.kind, keep_id=config.id)
+    await db.commit()
+    await db.refresh(config)
+    return _to_out(config)
+
+
+@router.patch("/{config_id}", response_model=ModelConfigOut)
+async def update_config(
+    config_id: int,
+    body: ModelConfigUpdate,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    config = await _get_or_404(db, config_id)
+    data = body.model_dump(exclude_unset=True)
+    if "api_key" in data:
+        api_key = data.pop("api_key")
+        if api_key:
+            config.api_key_enc = encrypt_secret(api_key)
+    if "base_url" in data and data["base_url"]:
+        data["base_url"] = _normalize_base_url(data["base_url"])
+    for field, value in data.items():
+        setattr(config, field, value)
+    if config.is_default:
+        await _clear_default(db, config.kind, keep_id=config.id)
+    await db.commit()
+    await db.refresh(config)
+    return _to_out(config)
+
+
+@router.delete("/{config_id}", status_code=204)
+async def delete_config(
+    config_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    config = await _get_or_404(db, config_id)
+    # Conversations fall back to the default model after deletion.
+    await db.execute(
+        update(Conversation)
+        .where(Conversation.model_config_id == config_id)
+        .values(model_config_id=None)
+    )
+    await db.delete(config)
+    await db.commit()
+
+
+@router.post("/{config_id}/default", response_model=ModelConfigOut)
+async def set_default(
+    config_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    config = await _get_or_404(db, config_id)
+    config.is_default = True
+    await _clear_default(db, config.kind, keep_id=config.id)
+    await db.commit()
+    await db.refresh(config)
+    return _to_out(config)
+
+
+@router.post("/{config_id}/test", response_model=ModelTestResult)
+async def test_config(
+    config_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    config = await _get_or_404(db, config_id)
+    return await test_model(config)

@@ -1,0 +1,31 @@
+"""System settings KV helpers (app.db)."""
+
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import SystemSetting
+
+DEFAULTS: dict[str, Any] = {
+    "registration_open": True,
+}
+
+
+async def get_setting(db: AsyncSession, key: str) -> Any:
+    row = await db.get(SystemSetting, key)
+    if row is None:
+        return DEFAULTS.get(key)
+    return row.value_json.get("value", DEFAULTS.get(key))
+
+
+async def set_setting(
+    db: AsyncSession, key: str, value: Any, user_id: int | None
+) -> None:
+    row = await db.get(SystemSetting, key)
+    if row is None:
+        row = SystemSetting(key=key, value_json={"value": value}, updated_by=user_id)
+        db.add(row)
+    else:
+        row.value_json = {"value": value}
+        row.updated_by = user_id
+    await db.commit()

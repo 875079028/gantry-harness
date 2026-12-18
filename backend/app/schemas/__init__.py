@@ -1,0 +1,227 @@
+"""Pydantic request / response schemas."""
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+# ---------- auth ----------
+
+
+class RegisterRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=64, pattern=r"^[\w.-]+$")
+    password: str = Field(min_length=6, max_length=128)
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+class PasswordChangeRequest(BaseModel):
+    old_password: str
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    username: str
+    role: str
+    created_at: datetime
+
+
+class TokenPair(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
+# ---------- model configs ----------
+
+
+class ModelConfigCreate(BaseModel):
+    kind: Literal["chat", "embedding"]
+    name: str = Field(min_length=1, max_length=64)
+    base_url: str = Field(min_length=1, max_length=255)
+    api_key: str = Field(min_length=1)
+    model_name: str = Field(min_length=1, max_length=128)
+    params_json: dict[str, Any] = Field(default_factory=dict)
+    embed_dim: int | None = Field(default=None, ge=1)
+    is_default: bool = False
+
+
+class ModelConfigUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    base_url: str | None = Field(default=None, min_length=1, max_length=255)
+    api_key: str | None = None  # None = keep existing
+    model_name: str | None = Field(default=None, min_length=1, max_length=128)
+    params_json: dict[str, Any] | None = None
+    embed_dim: int | None = Field(default=None, ge=1)
+    is_default: bool | None = None
+
+
+class ModelConfigOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: str
+    name: str
+    base_url: str
+    api_key_masked: str = ""  # populated by the API layer after decryption
+    model_name: str
+    params_json: dict[str, Any]
+    embed_dim: int | None
+    is_default: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ModelTestResult(BaseModel):
+    ok: bool
+    latency_ms: int
+    detail: str = ""
+    embed_dim: int | None = None
+
+
+# ---------- conversations / messages ----------
+
+
+class ConversationCreate(BaseModel):
+    title: str = Field(default="新对话", max_length=128)
+    model_config_id: int | None = None
+
+
+class ConversationUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=128)
+    model_config_id: int | None = None
+
+
+class ConversationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    model_config_id: int | None
+    created_at: datetime
+    last_message_at: datetime | None
+
+
+class MessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    conversation_id: int
+    seq: int
+    role: str
+    content: str
+    blocks_json: list[dict[str, Any]] | None
+    status: str
+    usage_json: dict[str, Any] | None
+    created_at: datetime
+
+
+class ChatRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=32000)
+    attachments: list["AttachmentRef"] = Field(default_factory=list, max_length=8)
+
+
+class AttachmentRef(BaseModel):
+    id: str = Field(min_length=1, max_length=128)
+    name: str = Field(default="", max_length=255)
+    mime: str = Field(default="", max_length=128)
+    kind: Literal["image", "document"] = "document"
+
+
+class UploadOut(BaseModel):
+    id: str
+    name: str
+    mime: str
+    size: int
+    kind: str
+
+
+class ResumeRequest(BaseModel):
+    interrupt_id: str
+    decision: Literal["approve", "reject", "edit", "answer"]
+    edited_args: dict[str, Any] | None = None
+    answer: str | None = None
+
+
+class RunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    conversation_id: int
+    message_id: int | None
+    status: str
+    error: str | None
+    started_at: datetime
+    ended_at: datetime | None
+
+
+# ---------- system settings ----------
+
+
+class SystemSettingsOut(BaseModel):
+    registration_open: bool = True
+
+
+class SystemSettingsUpdate(BaseModel):
+    registration_open: bool | None = None
+
+
+# ---------- skills / mcp ----------
+
+
+class SkillOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    description: str
+    enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+McpTransport = Literal["stdio", "sse", "streamable_http"]
+
+
+class McpServerCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[\w.-]+$")
+    transport: McpTransport
+    config_json: dict[str, Any]
+    enabled: bool = True
+
+
+class McpServerUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    transport: McpTransport | None = None
+    config_json: dict[str, Any] | None = None
+    enabled: bool | None = None
+
+
+class McpServerOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    transport: str
+    config_json: dict[str, Any]
+    enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class McpTestResult(BaseModel):
+    ok: bool
+    tools: list[str] = Field(default_factory=list)
+    detail: str = ""

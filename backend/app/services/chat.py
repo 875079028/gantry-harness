@@ -1,0 +1,328 @@
+"""Chat orchestration: run lifecycle, persistence and SSE streaming.
+
+Dual-track persistence: LangGraph checkpoints hold agent state, while the
+business ``messages`` table (blocks_json) is the single source of truth for
+frontend rendering -- live and replayed history share the same block model.
+"""
+
+import asyncio
+import json
+import logging
+from collections.abc import AsyncIterator
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import HTTPException, status
+from langgraph.types import Command
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agent.events import EventTranslator
+from app.agent.runs import RunHandle, RunManager
+from app.db import SessionLocal
+from app.models import (
+    Conversation,
+    McpServer,
+    Message,
+    MessageRole,
+    MessageStatus,
+    ModelConfig,
+    ModelKind,
+    Run,
+    RunStatus,
+    Skill,
+    User,
+)
+from app.schemas import AttachmentRef, ResumeRequest
+from app.services.files import build_message_content
+
+log = logging.getLogger(__name__)
+
+_MSG_STATUS = {
+    RunStatus.DONE: MessageStatus.DONE,
+    RunStatus.STOPPED: MessageStatus.STOPPED,
+    RunStatus.ERROR: MessageStatus.ERROR,
+}
+
+
+def thread_id(user_id: int, conversation_id: int) -> str:
+    return f"{user_id}:{conversation_id}"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+async def resolve_chat_model(db: AsyncSession, conv: Conversation) -> ModelConfig:
+    if conv.model_config_id is not None:
+        config = await db.get(ModelConfig, conv.model_config_id)
+        if config is not None and config.kind == ModelKind.CHAT:
+            return config
+    config = await db.scalar(
+        select(ModelConfig).where(
+            ModelConfig.kind == ModelKind.CHAT, ModelConfig.is_default.is_(True)
+        )
+    )
+    if config is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "请先在设置中添加对话模型并设为默认"
+        )
+    return config
+
+
+async def _next_seq(db: AsyncSession, conversation_id: int) -> int:
+    current = await db.scalar(
+        select(func.max(Message.seq)).where(Message.conversation_id == conversation_id)
+    )
+    return (current or 0) + 1
+
+
+async def _get_agent(
+    db: AsyncSession, factory: Any, user: User, conv: Conversation, config: ModelConfig
+) -> Any:
+    skills_count = await db.scalar(
+        select(func.count()).select_from(Skill).where(Skill.enabled.is_(True))
+    )
+    mcp_servers = list(
+        (await db.scalars(select(McpServer).where(McpServer.enabled.is_(True)))).all()
+    )
+    return await factory.get(
+        user.id, conv.id, config, bool(skills_count), mcp_servers
+    )
+
+
+def _make_finalize(handle: RunHandle, translator: EventTranslator):
+    async def finalize(status_value: str, error: str | None = None) -> None:
+        if status_value == RunStatus.STOPPED:
+            translator.mark_unfinished("stopped")
+        elif status_value == RunStatus.ERROR:
+            translator.mark_unfinished("error")
+        async with SessionLocal() as db:
+            await db.execute(
+                update(Message)
+                .where(Message.id == handle.message_id)
+                .values(
+                    content=translator.content_text(),
+                    blocks_json=translator.blocks,
+                    status=_MSG_STATUS[status_value],
+                    usage_json=translator.usage,
+                )
+            )
+            await db.execute(
+                update(Run)
+                .where(Run.id == handle.run_id)
+                .values(status=status_value, error=error, ended_at=_now())
+            )
+            await db.execute(
+                update(Conversation)
+                .where(Conversation.id == handle.conversation_id)
+                .values(last_message_at=_now())
+            )
+            await db.commit()
+        terminal = {
+            RunStatus.DONE: ("run_done", {"usage": translator.usage}),
+            RunStatus.STOPPED: ("run_stopped", {}),
+            RunStatus.ERROR: ("run_error", {"message": error or "运行失败"}),
+        }[status_value]
+        handle.publish(*terminal)
+
+    return finalize
+
+
+async def _persist_progress(handle: RunHandle, translator: EventTranslator) -> None:
+    """Save blocks mid-run (interrupt pause) without ending the message."""
+    async with SessionLocal() as db:
+        await db.execute(
+            update(Message)
+            .where(Message.id == handle.message_id)
+            .values(blocks_json=translator.blocks, content=translator.content_text())
+        )
+        await db.execute(
+            update(Run).where(Run.id == handle.run_id).values(status=handle.status)
+        )
+        await db.commit()
+
+
+def _extract_interrupts(state: Any) -> list[Any]:
+    interrupts = getattr(state, "interrupts", None)
+    if interrupts:
+        return list(interrupts)
+    found = []
+    for task in getattr(state, "tasks", ()) or ():
+        found.extend(getattr(task, "interrupts", ()) or ())
+    return found
+
+
+async def _produce(
+    handle: RunHandle,
+    agent: Any,
+    graph_input: Any,
+    graph_config: dict,
+    translator: EventTranslator,
+) -> None:
+    try:
+        async for item in agent.astream_events(
+            graph_input, config=graph_config, version="v2", subgraphs=True
+        ):
+            if isinstance(item, tuple):
+                namespace, event = item
+            else:
+                namespace, event = (), item
+            for event_type, payload in translator.translate(event, namespace):
+                handle.publish(event_type, payload)
+
+        state = await agent.aget_state(graph_config)
+        interrupts = _extract_interrupts(state)
+        if interrupts:
+            handle.status = RunStatus.WAITING_USER
+            for intr in interrupts:
+                payload = translator.add_interrupt(intr.id, intr.value)
+                handle.pending_interrupts[intr.id] = payload
+                handle.publish("interrupt", payload)
+            await _persist_progress(handle, translator)
+        else:
+            await handle.finish(RunStatus.DONE)
+    except asyncio.CancelledError:
+        await asyncio.shield(handle.finish(RunStatus.STOPPED))
+        raise
+    except Exception as exc:  # noqa: BLE001 - report any provider/runtime error
+        log.exception("agent run failed (run=%s)", handle.run_id)
+        await handle.finish(RunStatus.ERROR, str(exc))
+
+
+async def start_chat(
+    factory: Any,
+    manager: RunManager,
+    db: AsyncSession,
+    user: User,
+    conv: Conversation,
+    content: str,
+    attachments: list[AttachmentRef] | None = None,
+) -> RunHandle:
+    if manager.get_active(conv.id) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "当前对话正在回答中")
+    model_config = await resolve_chat_model(db, conv)
+    agent = await _get_agent(db, factory, user, conv, model_config)
+
+    attachment_dicts = [a.model_dump() for a in (attachments or [])]
+    seq = await _next_seq(db, conv.id)
+    user_msg = Message(
+        conversation_id=conv.id,
+        user_id=user.id,
+        seq=seq,
+        role=MessageRole.USER,
+        content=content,
+        blocks_json=(
+            [{"type": "attachments", "files": attachment_dicts}]
+            if attachment_dicts
+            else None
+        ),
+        status=MessageStatus.DONE,
+    )
+    assistant_msg = Message(
+        conversation_id=conv.id,
+        user_id=user.id,
+        seq=seq + 1,
+        role=MessageRole.ASSISTANT,
+        content="",
+        blocks_json=[],
+        status=MessageStatus.RUNNING,
+    )
+    db.add_all([user_msg, assistant_msg])
+    if conv.title == "新对话":
+        conv.title = content.strip().replace("\n", " ")[:24] or "新对话"
+    conv.last_message_at = _now()
+    await db.flush()
+    run = Run(
+        conversation_id=conv.id,
+        user_id=user.id,
+        message_id=assistant_msg.id,
+        status=RunStatus.RUNNING,
+    )
+    db.add(run)
+    await db.commit()
+
+    translator = EventTranslator()
+    handle = RunHandle(
+        run_id=run.id, conversation_id=conv.id, message_id=assistant_msg.id
+    )
+    handle.finalize = _make_finalize(handle, translator)
+    manager.register(handle)
+    handle.publish("run_started", {"message_id": assistant_msg.id})
+
+    graph_config = {"configurable": {"thread_id": thread_id(user.id, conv.id)}}
+    message_content = build_message_content(user.id, content, attachment_dicts)
+    graph_input = {"messages": [{"role": "user", "content": message_content}]}
+    handle.task = asyncio.create_task(
+        _produce(handle, agent, graph_input, graph_config, translator)
+    )
+    return handle
+
+
+async def resume_run(
+    factory: Any,
+    manager: RunManager,
+    db: AsyncSession,
+    user: User,
+    conv: Conversation,
+    body: ResumeRequest,
+) -> RunHandle:
+    handle = manager.get_active(conv.id)
+    if handle is None or handle.status != RunStatus.WAITING_USER:
+        raise HTTPException(status.HTTP_409_CONFLICT, "当前没有等待回答的请求")
+    payload = handle.pending_interrupts.get(body.interrupt_id)
+    if payload is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "审批请求不存在或已处理")
+
+    if payload["kind"] == "user_input":
+        resume_value: Any = body.answer or ""
+    else:
+        if body.decision == "approve":
+            decision = {"type": "accept"}
+        elif body.decision == "edit":
+            decision = {"type": "edit", "args": body.edited_args or {}}
+        else:
+            decision = {"type": "reject", "message": body.answer or "用户拒绝了该操作"}
+        resume_value = [decision] * max(len(payload.get("requests", [])), 1)
+
+    message = await db.get(Message, handle.message_id)
+    translator = EventTranslator(message.blocks_json if message else [])
+    translator.resolve_interrupt(
+        body.interrupt_id, body.decision, body.answer
+    )
+    handle.pending_interrupts.clear()
+    handle.status = RunStatus.RUNNING
+    handle.publish(
+        "interrupt_resolved",
+        {"interrupt_id": body.interrupt_id, "decision": body.decision},
+    )
+    async with SessionLocal() as db2:
+        await db2.execute(
+            update(Run).where(Run.id == handle.run_id).values(status=RunStatus.RUNNING)
+        )
+        await db2.commit()
+
+    model_config = await resolve_chat_model(db, conv)
+    agent = await _get_agent(db, factory, user, conv, model_config)
+    graph_config = {"configurable": {"thread_id": thread_id(user.id, conv.id)}}
+    handle.task = asyncio.create_task(
+        _produce(handle, agent, Command(resume=resume_value), graph_config, translator)
+    )
+    return handle
+
+
+async def sse_events(handle: RunHandle) -> AsyncIterator[str]:
+    """Consume a run's event bus; heartbeats keep proxies from timing out."""
+    queue = handle.subscribe()
+    try:
+        while True:
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=15)
+            except asyncio.TimeoutError:
+                yield ": ping\n\n"
+                continue
+            if event is None:
+                break
+            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+    finally:
+        handle.unsubscribe(queue)

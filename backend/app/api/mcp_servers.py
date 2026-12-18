@@ -1,0 +1,109 @@
+"""MCP server management: CRUD + connectivity test."""
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.deps import get_current_user, require_admin
+from app.db import get_db
+from app.models import McpServer, User
+from app.schemas import (
+    McpServerCreate,
+    McpServerOut,
+    McpServerUpdate,
+    McpTestResult,
+)
+from app.services.mcp import test_connection, validate_config
+
+router = APIRouter(prefix="/mcp-servers", tags=["mcp"])
+
+
+def _validate(transport: str, config: dict) -> None:
+    try:
+        validate_config(transport, config)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
+
+
+async def _get_or_404(db: AsyncSession, server_id: int) -> McpServer:
+    server = await db.get(McpServer, server_id)
+    if server is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "MCP 服务不存在")
+    return server
+
+
+@router.get("", response_model=list[McpServerOut])
+async def list_servers(
+    db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)
+):
+    return (await db.scalars(select(McpServer).order_by(McpServer.name))).all()
+
+
+@router.post("", response_model=McpServerOut, status_code=201)
+async def create_server(
+    body: McpServerCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    _validate(body.transport, body.config_json)
+    exists = await db.scalar(select(McpServer).where(McpServer.name == body.name))
+    if exists is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "同名 MCP 服务已存在")
+    server = McpServer(
+        name=body.name,
+        transport=body.transport,
+        config_json=body.config_json,
+        enabled=body.enabled,
+        created_by=admin.id,
+    )
+    db.add(server)
+    await db.commit()
+    await db.refresh(server)
+    request.app.state.factory.bump_capabilities()
+    return server
+
+
+@router.patch("/{server_id}", response_model=McpServerOut)
+async def update_server(
+    server_id: int,
+    body: McpServerUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    server = await _get_or_404(db, server_id)
+    data = body.model_dump(exclude_unset=True)
+    transport = data.get("transport", server.transport)
+    config = data.get("config_json", server.config_json)
+    if "transport" in data or "config_json" in data:
+        _validate(transport, config)
+    for field, value in data.items():
+        setattr(server, field, value)
+    await db.commit()
+    await db.refresh(server)
+    request.app.state.factory.bump_capabilities()
+    return server
+
+
+@router.delete("/{server_id}", status_code=204)
+async def delete_server(
+    server_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    server = await _get_or_404(db, server_id)
+    await db.delete(server)
+    await db.commit()
+    request.app.state.factory.bump_capabilities()
+
+
+@router.post("/{server_id}/test", response_model=McpTestResult)
+async def test_server(
+    server_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    server = await _get_or_404(db, server_id)
+    return await test_connection(server.transport, server.config_json)

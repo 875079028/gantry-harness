@@ -1,0 +1,135 @@
+"""Skill installation from zip archives.
+
+Layout:
+- data/skills/{name}/        actual skill directories (SKILL.md + assets)
+- data/skills-enabled/       symlink view of enabled skills, mounted at /skills/
+                             in the agent backend (deepagents scans subdirs)
+
+A zip must contain SKILL.md (root or a single top-level folder). The skill
+name comes from the frontmatter, falling back to the folder / zip name.
+Installing a skill with an existing name replaces it.
+"""
+
+import io
+import re
+import shutil
+import zipfile
+from pathlib import Path
+
+import yaml
+from fastapi import HTTPException, status
+
+from app.core.config import settings
+
+SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+MAX_ZIP_MB = 20
+
+
+def skills_dir() -> Path:
+    path = settings.data_dir / "skills"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def enabled_view_dir() -> Path:
+    path = settings.data_dir / "skills-enabled"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def parse_skill_md(text: str) -> tuple[str | None, str]:
+    """Extract (name, description) from SKILL.md YAML frontmatter."""
+    name, description = None, ""
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        if end > 0:
+            try:
+                meta = yaml.safe_load(text[3:end]) or {}
+            except yaml.YAMLError:
+                meta = {}
+            if isinstance(meta, dict):
+                name = str(meta.get("name") or "").strip() or None
+                description = str(meta.get("description") or "").strip()
+    return name, description[:1024]
+
+
+def install_skill_zip(filename: str, data: bytes) -> tuple[str, str]:
+    """Validate + extract a skill zip; returns (name, description)."""
+    if len(data) > MAX_ZIP_MB * 1024 * 1024:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"压缩包超过 {MAX_ZIP_MB}MB 限制"
+        )
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "不是有效的 zip 压缩包")
+
+    with zf:
+        entries = [n for n in zf.namelist() if not n.startswith("__MACOSX")]
+        candidates = [
+            n for n in entries if n.rsplit("/", 1)[-1] == "SKILL.md" and n.count("/") <= 1
+        ]
+        if not candidates:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "压缩包内必须包含 SKILL.md（根目录或单层文件夹内）",
+            )
+        skill_md = min(candidates, key=lambda n: n.count("/"))
+        base = skill_md[: -len("SKILL.md")]  # "" or "folder/"
+        name, description = parse_skill_md(
+            zf.read(skill_md).decode("utf-8", errors="replace")
+        )
+        if not name:
+            name = base.strip("/").split("/")[-1] if base else Path(filename).stem
+        name = name.lower()
+        if not SKILL_NAME_RE.match(name):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "skill 名称须为小写字母/数字/连字符（可在 SKILL.md frontmatter 的 name 字段指定）",
+            )
+
+        target = skills_dir() / name
+        if target.exists():
+            shutil.rmtree(target)  # same name -> replace
+        target.mkdir(parents=True)
+        root_resolved = target.resolve()
+        for member in entries:
+            if not member.startswith(base) or member.endswith("/"):
+                continue
+            rel = member[len(base):]
+            if not rel:
+                continue
+            dest = (target / rel).resolve()
+            if not dest.is_relative_to(root_resolved):  # zip-slip guard
+                shutil.rmtree(target)
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT, "压缩包含非法路径"
+                )
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(zf.read(member))
+    return name, description
+
+
+def remove_skill_files(name: str) -> None:
+    target = skills_dir() / name
+    if target.exists():
+        shutil.rmtree(target)
+
+
+def sync_enabled_view(enabled_names: list[str]) -> None:
+    """Rebuild the symlink view so only enabled skills are visible to agents."""
+    view = enabled_view_dir()
+    for child in view.iterdir():
+        if child.is_symlink() or child.is_file():
+            child.unlink()
+        elif child.is_dir():
+            shutil.rmtree(child)
+    for name in enabled_names:
+        source = skills_dir() / name
+        if not source.is_dir():
+            continue
+        link = view / name
+        try:
+            link.symlink_to(source, target_is_directory=True)
+        except OSError:
+            shutil.copytree(source, link)  # fallback for filesystems without symlinks
