@@ -1,19 +1,17 @@
 import {
   CloseOutlined,
-  DeleteOutlined,
   FileImageOutlined,
   FileTextOutlined,
   LoadingOutlined,
-  MessageOutlined,
   PaperClipOutlined,
-  PlusOutlined,
   RobotOutlined,
   StopOutlined,
 } from '@ant-design/icons';
 import { Sender } from '@ant-design/x';
-import { Button, Popconfirm, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
+import { Button, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import BlocksRenderer from '../../components/chat/BlocksRenderer';
+import FilePanel from '../../components/chat/FilePanel';
 import { api } from '../../api/client';
 import type { Message, UploadedFile } from '../../api/types';
 import { useChat } from '../../stores/chat';
@@ -85,11 +83,7 @@ export default function ChatPage() {
     models,
     runStatus,
     loadingMessages,
-    loadConversations,
     loadModels,
-    createConversation,
-    selectConversation,
-    deleteConversation,
     switchModel,
     send,
     stop,
@@ -105,9 +99,8 @@ export default function ChatPage() {
   const currentModelId = active?.model_config_id ?? defaultModel?.id;
 
   useEffect(() => {
-    void loadConversations();
     void loadModels();
-  }, [loadConversations, loadModels]);
+  }, [loadModels]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -158,52 +151,7 @@ export default function ChatPage() {
 
   return (
     <div className="chat-page">
-      <div className="conv-panel">
-        <div className="conv-panel-header">
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            block
-            onClick={() => void createConversation()}
-          >
-            新建对话
-          </Button>
-        </div>
-        <div className="conv-list">
-          {conversations.map((conv) => (
-            <div
-              key={conv.id}
-              className={`conv-item${conv.id === activeId ? ' active' : ''}`}
-              onClick={() => void selectConversation(conv.id)}
-            >
-              <MessageOutlined style={{ color: '#9ca3af', fontSize: 13 }} />
-              <span className="conv-item-title">{conv.title}</span>
-              <Popconfirm
-                title="删除该会话？"
-                description="聊天记录将一并删除"
-                onConfirm={(e) => {
-                  e?.stopPropagation();
-                  void deleteConversation(conv.id).catch((err) =>
-                    message.error(err instanceof Error ? err.message : '删除失败'),
-                  );
-                }}
-                onCancel={(e) => e?.stopPropagation()}
-              >
-                <DeleteOutlined
-                  className="conv-item-delete"
-                  onClick={(e) => e.stopPropagation()}
-                />
-              </Popconfirm>
-            </div>
-          ))}
-          {conversations.length === 0 && (
-            <div style={{ textAlign: 'center', color: '#c0c4cc', padding: 24, fontSize: 13 }}>
-              暂无会话
-            </div>
-          )}
-        </div>
-      </div>
-
+      <FilePanel />
       <div className="chat-main">
         <div className="chat-header">
           <span className="chat-header-title">{active?.title ?? '新对话'}</span>
@@ -294,41 +242,41 @@ export default function ChatPage() {
               )}
             </div>
           )}
-          <div className="chat-input-row">
-            <Upload
-              accept={ACCEPT}
-              multiple
-              showUploadList={false}
-              beforeUpload={(file) => {
-                void uploadFile(file as File);
-                return false;
-              }}
-              disabled={busy}
-            >
-              <Tooltip title="上传图片或文档（png/jpg/webp/gif/pdf/txt/md/docx）">
-                <Button
-                  icon={<PaperClipOutlined />}
-                  disabled={busy}
-                  className="attach-btn"
-                />
-              </Tooltip>
-            </Upload>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <Sender
-                value={input}
-                onChange={setInput}
-                onSubmit={handleSend}
-                loading={runStatus === 'running'}
-                onCancel={() => void stop()}
-                disabled={runStatus === 'waiting_user'}
-                placeholder={
-                  runStatus === 'waiting_user'
-                    ? '请先在上方回复助手的问题 / 审批'
-                    : '输入消息，Enter 发送，Shift+Enter 换行'
-                }
-              />
-            </div>
-          </div>
+          <Sender
+            value={input}
+            onChange={setInput}
+            onSubmit={handleSend}
+            loading={runStatus === 'running'}
+            onCancel={() => void stop()}
+            disabled={runStatus === 'waiting_user'}
+            onPasteFile={(file) => void uploadFile(file)}
+            placeholder={
+              runStatus === 'waiting_user'
+                ? '请先在上方回复助手的问题 / 审批'
+                : '输入消息，Enter 发送，Shift+Enter 换行，可粘贴文件'
+            }
+            prefix={
+              <Upload
+                accept={ACCEPT}
+                multiple
+                showUploadList={false}
+                beforeUpload={(file) => {
+                  void uploadFile(file as File);
+                  return false;
+                }}
+                disabled={busy}
+              >
+                <Tooltip title="上传图片或文档（png/jpg/webp/gif/pdf/txt/md/docx）">
+                  <Button
+                    type="text"
+                    icon={<PaperClipOutlined />}
+                    disabled={busy}
+                    className="attach-btn"
+                  />
+                </Tooltip>
+              </Upload>
+            }
+          />
         </div>
       </div>
     </div>

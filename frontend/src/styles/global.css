@@ -111,6 +111,35 @@ body {
   border-right: 1px solid #f0f0f2;
 }
 
+.app-sider .ant-layout-sider-children {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.history-section {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid #f0f0f2;
+  margin-top: 8px;
+}
+
+.history-title {
+  padding: 12px 20px 6px;
+  font-size: 12px;
+  color: #9ca3af;
+  flex-shrink: 0;
+}
+
+.history-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 10px 12px;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -159,7 +188,9 @@ body {
   height: calc(100vh - 64px - 40px);
 }
 
-.conv-panel {
+/* ---------- file panel ---------- */
+
+.file-panel {
   width: 264px;
   flex-shrink: 0;
   background: #fff;
@@ -170,15 +201,109 @@ body {
   overflow: hidden;
 }
 
-.conv-panel-header {
-  padding: 14px;
+.file-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
   border-bottom: 1px solid #f3f4f6;
 }
 
-.conv-list {
+.file-panel-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  color: #111827;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.file-panel-body {
   flex: 1;
-  overflow-y: auto;
-  padding: 8px;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 6px;
+}
+
+.file-panel-body .ant-tree {
+  font-size: 13px;
+  background: transparent;
+}
+
+.file-panel-body .ant-tree-treenode {
+  padding: 2px 4px;
+  border-radius: 8px;
+  align-items: center;
+}
+
+.file-panel-body .ant-tree-treenode:hover {
+  background: #f5f6fa;
+}
+
+.file-panel-body .ant-tree-node-content-wrapper {
+  min-width: 0;
+  flex: 1;
+  cursor: default;
+}
+
+.file-panel-body .ant-tree-node-content-wrapper:hover {
+  background: transparent;
+}
+
+.file-panel-footer {
+  padding: 8px 14px;
+  border-top: 1px solid #f3f4f6;
+  font-size: 11.5px;
+  color: #c0c4cc;
+}
+
+.file-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.file-node-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #374151;
+}
+
+.file-node-name.root {
+  font-weight: 600;
+  color: #111827;
+}
+
+.file-node-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 0.15s;
+  color: #9ca3af;
+  font-size: 12px;
+}
+
+.ant-tree-treenode:hover .file-node-actions {
+  opacity: 1;
+}
+
+.file-node-actions .anticon:hover,
+.file-node-actions .path-copy:hover {
+  color: #4f46e5;
+}
+
+.file-node-actions .path-copy {
+  cursor: pointer;
+  font-weight: 700;
+  font-family: monospace;
+  width: 14px;
+  text-align: center;
 }
 
 .conv-item {
@@ -226,6 +351,8 @@ body {
 
 .chat-main {
   flex: 1;
+  min-width: 0;
+  height: 100%;
   background: #fff;
   border-radius: 14px;
   border: 1px solid #eef0f4;
@@ -279,15 +406,13 @@ body {
   border-top: 1px solid #f3f4f6;
 }
 
-.chat-input-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
+.attach-btn {
+  color: #6b7280;
 }
 
-.attach-btn {
-  height: 40px;
-  width: 40px;
+.attach-btn:hover {
+  color: #4f46e5 !important;
+  background: #eef2ff !important;
 }
 
 .att-pending {

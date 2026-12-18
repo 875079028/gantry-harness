@@ -16,6 +16,7 @@ from app.agent.runs import RunManager
 from app.api import (
     auth,
     conversations,
+    files,
     mcp_servers,
     model_configs,
     settings as settings_api,
@@ -95,6 +96,7 @@ app.include_router(settings_api.router, prefix="/api")
 app.include_router(uploads.router, prefix="/api")
 app.include_router(skills.router, prefix="/api")
 app.include_router(mcp_servers.router, prefix="/api")
+app.include_router(files.router, prefix="/api")
 
 
 @app.get("/api/health")

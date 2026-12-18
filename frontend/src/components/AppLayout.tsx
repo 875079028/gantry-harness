@@ -2,21 +2,35 @@ import {
   ApiOutlined,
   BookOutlined,
   ClockCircleOutlined,
+  DeleteOutlined,
   KeyOutlined,
   LogoutOutlined,
   MessageOutlined,
+  PlusOutlined,
   SettingOutlined,
   ThunderboltOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { Avatar, Dropdown, Form, Input, Layout, Menu, Modal, Tag, message } from 'antd';
-import { useState } from 'react';
+import {
+  Avatar,
+  Dropdown,
+  Form,
+  Input,
+  Layout,
+  Menu,
+  Modal,
+  Popconfirm,
+  Tag,
+  message,
+} from 'antd';
+import { useEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../stores/auth';
+import { useChat } from '../stores/chat';
 
 const MENU_ITEMS = [
-  { key: '/chat', icon: <MessageOutlined />, label: '对话' },
+  { key: '/chat', icon: <PlusOutlined />, label: '新建对话' },
   { key: '/tasks', icon: <ClockCircleOutlined />, label: '定时任务' },
   { key: '/skills', icon: <ThunderboltOutlined />, label: 'Skill 管理' },
   { key: '/mcp', icon: <ApiOutlined />, label: 'MCP 管理' },
@@ -28,9 +42,21 @@ export default function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout } = useAuth();
+  // Select only what the sidebar needs: streaming message updates must not
+  // re-render the whole layout on every token.
+  const conversations = useChat((s) => s.conversations);
+  const activeId = useChat((s) => s.activeId);
+  const loadConversations = useChat((s) => s.loadConversations);
+  const selectConversation = useChat((s) => s.selectConversation);
+  const deleteConversation = useChat((s) => s.deleteConversation);
+  const newChat = useChat((s) => s.newChat);
   const [pwdOpen, setPwdOpen] = useState(false);
   const [pwdLoading, setPwdLoading] = useState(false);
   const [pwdForm] = Form.useForm();
+
+  useEffect(() => {
+    void loadConversations();
+  }, [loadConversations]);
 
   const changePassword = async () => {
     const values = await pwdForm.validateFields();
@@ -53,9 +79,19 @@ export default function AppLayout() {
     }
   };
 
+  const onMenuClick = (key: string) => {
+    if (key === '/chat') newChat();
+    navigate(key);
+  };
+
+  const openConversation = (id: number) => {
+    navigate('/chat');
+    void selectConversation(id);
+  };
+
   return (
     <Layout style={{ height: '100vh' }}>
-      <Layout.Sider width={232} className="app-sider" theme="light">
+      <Layout.Sider width={248} className="app-sider" theme="light">
         <div className="brand">
           <div className="brand-mark">G</div>
           <span className="brand-name">Gantry</span>
@@ -63,10 +99,48 @@ export default function AppLayout() {
         <Menu
           mode="inline"
           items={MENU_ITEMS}
-          selectedKeys={[location.pathname]}
-          onClick={({ key }) => navigate(key)}
+          selectedKeys={location.pathname === '/chat' && activeId !== null ? [] : [location.pathname]}
+          onClick={({ key }) => onMenuClick(key)}
           style={{ borderInlineEnd: 'none', padding: '0 10px' }}
         />
+        <div className="history-section">
+          <div className="history-title">历史对话</div>
+          <div className="history-list">
+            {conversations.map((conv) => (
+              <div
+                key={conv.id}
+                className={`conv-item${
+                  location.pathname === '/chat' && conv.id === activeId ? ' active' : ''
+                }`}
+                onClick={() => openConversation(conv.id)}
+              >
+                <MessageOutlined style={{ color: '#9ca3af', fontSize: 13 }} />
+                <span className="conv-item-title">{conv.title}</span>
+                <Popconfirm
+                  title="删除该会话？"
+                  description="聊天记录将一并删除"
+                  onConfirm={(e) => {
+                    e?.stopPropagation();
+                    void deleteConversation(conv.id).catch((err) =>
+                      message.error(err instanceof Error ? err.message : '删除失败'),
+                    );
+                  }}
+                  onCancel={(e) => e?.stopPropagation()}
+                >
+                  <DeleteOutlined
+                    className="conv-item-delete"
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                </Popconfirm>
+              </div>
+            ))}
+            {conversations.length === 0 && (
+              <div style={{ textAlign: 'center', color: '#c0c4cc', padding: 16, fontSize: 12.5 }}>
+                暂无历史对话
+              </div>
+            )}
+          </div>
+        </div>
       </Layout.Sider>
       <Layout>
         <Layout.Header className="app-header">

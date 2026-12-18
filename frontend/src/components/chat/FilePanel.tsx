@@ -1,0 +1,214 @@
+import {
+  CopyOutlined,
+  FileImageOutlined,
+  FileOutlined,
+  FileTextOutlined,
+  FolderFilled,
+  FolderOpenFilled,
+  ReloadOutlined,
+} from '@ant-design/icons';
+import { Button, Empty, Tooltip, Tree, message } from 'antd';
+import type { DataNode } from 'antd/es/tree';
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '../../api/client';
+
+interface FileEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  modified: string;
+}
+
+interface FileNode extends DataNode {
+  root: string;
+  path: string;
+  isDir: boolean;
+  virtualPath: string;
+  size?: number;
+}
+
+const ROOTS = [
+  { root: 'workspace', label: '工作区', virtual: '/workspace' },
+  { root: 'uploads', label: '上传文件', virtual: '/uploads' },
+];
+
+const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
+const DOC_EXTS = ['.pdf', '.txt', '.md', '.docx'];
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function fileIcon(name: string) {
+  const ext = name.slice(name.lastIndexOf('.')).toLowerCase();
+  if (IMAGE_EXTS.includes(ext)) return <FileImageOutlined style={{ color: '#4f46e5' }} />;
+  if (DOC_EXTS.includes(ext)) return <FileTextOutlined style={{ color: '#0891b2' }} />;
+  return <FileOutlined style={{ color: '#9ca3af' }} />;
+}
+
+async function copyText(text: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    message.success(`已复制${label}`);
+  } catch {
+    message.error('复制失败，请手动选择复制');
+  }
+}
+
+function toNodes(root: string, virtualRoot: string, entries: FileEntry[]): FileNode[] {
+  return entries.map((entry) => ({
+    key: `${root}:${entry.path}`,
+    root,
+    path: entry.path,
+    isDir: entry.is_dir,
+    virtualPath: `${virtualRoot}/${entry.path}`,
+    size: entry.size,
+    isLeaf: !entry.is_dir,
+    title: entry.name,
+  }));
+}
+
+export default function FilePanel() {
+  const [treeData, setTreeData] = useState<FileNode[]>([]);
+  const [treeKey, setTreeKey] = useState(0);
+  const [empty, setEmpty] = useState(false);
+
+  const initRoots = useCallback(async () => {
+    const roots: FileNode[] = ROOTS.map((r) => ({
+      key: `${r.root}:`,
+      root: r.root,
+      path: '',
+      isDir: true,
+      virtualPath: r.virtual,
+      title: r.label,
+    }));
+    // Probe roots so empty spaces can show a hint right away.
+    const results = await Promise.all(
+      ROOTS.map((r) =>
+        api<FileEntry[]>(`/files/entries?root=${r.root}`).catch(() => [] as FileEntry[]),
+      ),
+    );
+    results.forEach((entries, i) => {
+      const r = ROOTS[i];
+      roots[i].children = toNodes(r.root, r.virtual, entries);
+      if (entries.length === 0) roots[i].isLeaf = true;
+    });
+    setEmpty(results.every((entries) => entries.length === 0));
+    setTreeData(roots);
+  }, []);
+
+  useEffect(() => {
+    void initRoots();
+  }, [initRoots, treeKey]);
+
+  const onLoadData = useCallback(async (node: FileNode) => {
+    const virtualRoot = ROOTS.find((r) => r.root === node.root)?.virtual ?? '';
+    const entries = await api<FileEntry[]>(
+      `/files/entries?root=${node.root}&path=${encodeURIComponent(node.path)}`,
+    ).catch(() => [] as FileEntry[]);
+    setTreeData((origin) =>
+      origin.map((rootNode) => {
+        if (rootNode.root !== node.root) return rootNode;
+        const patch = (n: FileNode): FileNode => {
+          if (n.key === node.key) {
+            return {
+              ...n,
+              children: toNodes(node.root, virtualRoot, entries),
+              isLeaf: entries.length === 0,
+            };
+          }
+          if (n.children) return { ...n, children: n.children.map((c) => patch(c as FileNode)) };
+          return n;
+        };
+        return patch(rootNode);
+      }),
+    );
+  }, []);
+
+  const titleRender = (node: DataNode) => {
+    const n = node as FileNode;
+    const isRoot = n.path === '';
+    const icon = n.isDir ? (
+      <FolderFilled style={{ color: '#f59e0b' }} />
+    ) : (
+      fileIcon(n.title as string)
+    );
+    const tip = n.isDir
+      ? n.virtualPath
+      : `${n.virtualPath} · ${formatSize(n.size ?? 0)}`;
+    return (
+      <span className="file-node">
+        {icon}
+        <Tooltip title={tip} mouseEnterDelay={0.5}>
+          <span className={`file-node-name${isRoot ? ' root' : ''}`}>{n.title as string}</span>
+        </Tooltip>
+        <span className="file-node-actions">
+          <Tooltip title="复制名称">
+            <CopyOutlined
+              onClick={(e) => {
+                e.stopPropagation();
+                void copyText(n.title as string, '名称');
+              }}
+            />
+          </Tooltip>
+          <Tooltip title="复制路径">
+            <span
+              className="path-copy"
+              onClick={(e) => {
+                e.stopPropagation();
+                void copyText(n.virtualPath, '路径');
+              }}
+            >
+              /
+            </span>
+          </Tooltip>
+        </span>
+      </span>
+    );
+  };
+
+  return (
+    <div className="file-panel">
+      <div className="file-panel-header">
+        <span className="file-panel-title">
+          <FolderOpenFilled style={{ color: '#4f46e5' }} /> 文件空间
+        </span>
+        <Tooltip title="刷新">
+          <Button
+            type="text"
+            size="small"
+            icon={<ReloadOutlined />}
+            onClick={() => setTreeKey((k) => k + 1)}
+          />
+        </Tooltip>
+      </div>
+      <div className="file-panel-body">
+        {empty ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={
+              <span style={{ color: '#c0c4cc', fontSize: 12.5 }}>
+                暂无文件，对话中让助手创建文件或上传附件试试
+              </span>
+            }
+            style={{ marginTop: 48 }}
+          />
+        ) : (
+          <Tree
+            key={treeKey}
+            treeData={treeData}
+            loadData={onLoadData}
+            titleRender={titleRender}
+            selectable={false}
+            blockNode
+            showLine={false}
+          />
+        )}
+      </div>
+      <div className="file-panel-footer">只读浏览 · 悬停可复制名称与路径</div>
+    </div>
+  );
+}
