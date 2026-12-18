@@ -2,7 +2,7 @@
 
 Layout:
 - data/skills/{name}/        actual skill directories (SKILL.md + assets)
-- data/skills-enabled/       symlink view of enabled skills, mounted at /skills/
+- data/skills-enabled/       copy view of enabled skills, mounted at /skills/
                              in the agent backend (deepagents scans subdirs)
 
 A zip must contain SKILL.md (root or a single top-level folder). The skill
@@ -117,7 +117,12 @@ def remove_skill_files(name: str) -> None:
 
 
 def sync_enabled_view(enabled_names: list[str]) -> None:
-    """Rebuild the symlink view so only enabled skills are visible to agents."""
+    """Rebuild the enabled-skills view so only enabled skills are visible to agents.
+
+    Copies instead of symlinking: FilesystemBackend(virtual_mode=True) resolves
+    each child path and silently drops entries whose real target lies outside
+    its root_dir, so symlinks into data/skills/ would make /skills/ appear empty.
+    """
     view = enabled_view_dir()
     for child in view.iterdir():
         if child.is_symlink() or child.is_file():
@@ -128,8 +133,4 @@ def sync_enabled_view(enabled_names: list[str]) -> None:
         source = skills_dir() / name
         if not source.is_dir():
             continue
-        link = view / name
-        try:
-            link.symlink_to(source, target_is_directory=True)
-        except OSError:
-            shutil.copytree(source, link)  # fallback for filesystems without symlinks
+        shutil.copytree(source, view / name)

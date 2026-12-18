@@ -16,7 +16,7 @@ from deepagents import create_deep_agent
 from deepagents.backends import (
     CompositeBackend,
     FilesystemBackend,
-    StateBackend,
+    LocalShellBackend,
     StoreBackend,
 )
 from langchain_openai import ChatOpenAI
@@ -36,10 +36,13 @@ SYSTEM_PROMPT = """你是 Gantry 平台上的智能助手，能够规划任务�
 - 缺少关键信息或需要用户决策时，调用 ask_user 工具提问，不要自行假设。
 - 值得长期记住的用户偏好或重要结论，写入 /memories/AGENTS.md（跨会话记忆）。
 - 工作文件一律放在 /workspace/ 目录下。
-- 用户上传的原始文件在 /uploads/ 目录，可用 read_file 回读；图片与文档内容已随消息提供，无需重复读取。"""
+- 用户上传的原始文件在 /uploads/ 目录，可用 read_file 回读；图片与文档内容已随消息提供，无需重复读取。
+- execute 工具在真实 shell 中执行命令，工作目录就是用户工作区的真实磁盘目录。
+  注意：/workspace/、/uploads/ 等虚拟路径在 shell 命令中不存在，shell 里一律使用相对路径
+  （如 ls、cat note.txt）；文件读写工具则继续使用虚拟路径。"""
 
-# Sensitive file mutations pause for human approval (HITL interrupt).
-INTERRUPT_ON = {"write_file": True, "edit_file": True}
+# Sensitive mutations and shell commands pause for human approval (HITL interrupt).
+INTERRUPT_ON = {"write_file": True, "edit_file": True, "execute": True}
 
 
 class AgentFactory:
@@ -98,7 +101,14 @@ class AgentFactory:
         uploads = settings.uploads_dir(user_id)
         uploads.mkdir(parents=True, exist_ok=True)
         backend = CompositeBackend(
-            default=StateBackend(),
+            # Shell execution is not path-routable: CompositeBackend always
+            # delegates execute() to the default backend, so it must be the
+            # LocalShellBackend. Its cwd is the user's real workspace dir.
+            default=LocalShellBackend(
+                root_dir=str(workspace),
+                virtual_mode=True,
+                inherit_env=True,
+            ),
             routes={
                 "/memories/": StoreBackend(
                     store=self.store,

@@ -1,5 +1,6 @@
 import {
   CopyOutlined,
+  DeleteOutlined,
   FileImageOutlined,
   FileOutlined,
   FileTextOutlined,
@@ -7,7 +8,7 @@ import {
   FolderOpenFilled,
   ReloadOutlined,
 } from '@ant-design/icons';
-import { Button, Empty, Tooltip, Tree, message } from 'antd';
+import { Button, Empty, Popconfirm, Tooltip, Tree, message } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api/client';
@@ -128,6 +129,19 @@ export default function FilePanel() {
     );
   }, []);
 
+  const removeEntry = useCallback(async (node: FileNode) => {
+    try {
+      await api(
+        `/files/entry?root=${node.root}&path=${encodeURIComponent(node.path)}`,
+        { method: 'DELETE' },
+      );
+      message.success(`已删除 ${node.title as string}`);
+      setTreeKey((k) => k + 1);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '删除失败');
+    }
+  }, []);
+
   const titleRender = (node: DataNode) => {
     const n = node as FileNode;
     const isRoot = n.path === '';
@@ -165,6 +179,22 @@ export default function FilePanel() {
               /
             </span>
           </Tooltip>
+          {!isRoot && (
+            <Popconfirm
+              title={n.isDir ? '删除该目录及其全部内容？' : '删除该文件？'}
+              okText="删除"
+              okButtonProps={{ danger: true }}
+              cancelText="取消"
+              onConfirm={() => void removeEntry(n)}
+            >
+              <Tooltip title="删除">
+                <DeleteOutlined
+                  className="file-node-delete"
+                  onClick={(e) => e.stopPropagation()}
+                />
+              </Tooltip>
+            </Popconfirm>
+          )}
         </span>
       </span>
     );
@@ -208,7 +238,7 @@ export default function FilePanel() {
           />
         )}
       </div>
-      <div className="file-panel-footer">只读浏览 · 悬停可复制名称与路径</div>
+      <div className="file-panel-footer">悬停可复制名称与路径 · 删除图标可移除文件</div>
     </div>
   );
 }

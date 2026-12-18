@@ -26,6 +26,14 @@ class EventTranslator:
         self._tool_blocks: dict[str, dict] = {}
         self._tool_started: dict[str, float] = {}
         self._task_stack: list[dict] = []
+        # Rehydrate in-flight cards so a resumed run can close them again.
+        for block in self.blocks:
+            if block["type"] in ("tool", "subagent") and block.get("status") == "running":
+                run_id = block.get("tool_call_id")
+                if run_id:
+                    self._tool_blocks[run_id] = block
+                if block["type"] == "subagent":
+                    self._task_stack.append(block)
 
     # ---------- block helpers ----------
 
@@ -140,15 +148,31 @@ class EventTranslator:
             return [("plan_update", {"block_id": block["id"], "todos": todos})]
 
         if name == SUBAGENT_TOOL:
-            block = self._new_block(
-                "subagent",
-                tool_call_id=tool_run_id,
-                name=args.get("subagent_type") or "subagent",
-                description=args.get("description", ""),
-                status="running",
+            sub_name = args.get("subagent_type") or "subagent"
+            description = args.get("description", "")
+            block = next(
+                (
+                    b
+                    for b in reversed(self.blocks)
+                    if b["type"] == "subagent"
+                    and b.get("status") == "running"
+                    and b.get("name") == sub_name
+                    and b.get("description") == description
+                ),
+                None,
             )
+            if block is None:
+                block = self._new_block(
+                    "subagent",
+                    tool_call_id=tool_run_id,
+                    name=sub_name,
+                    description=description,
+                    status="running",
+                )
+                self._task_stack.append(block)
+            else:
+                block["tool_call_id"] = tool_run_id
             self._tool_blocks[tool_run_id] = block
-            self._task_stack.append(block)
             return [
                 (
                     "subagent_start",
@@ -160,14 +184,29 @@ class EventTranslator:
                 )
             ]
 
-        block = self._new_block(
-            "tool",
-            tool_call_id=tool_run_id,
-            name=name,
-            kind="tool",
-            args=args,
-            status="running",
+        block = next(
+            (
+                b
+                for b in reversed(self.blocks)
+                if b["type"] == "tool"
+                and b.get("status") == "running"
+                and b.get("name") == name
+                and b.get("args") == args
+            ),
+            None,
         )
+        if block is None:
+            block = self._new_block(
+                "tool",
+                tool_call_id=tool_run_id,
+                name=name,
+                kind="tool",
+                args=args,
+                status="running",
+            )
+        else:
+            # Resumed re-execution of the same call: reuse its card.
+            block["tool_call_id"] = tool_run_id
         self._tool_blocks[tool_run_id] = block
         return [
             (
@@ -230,14 +269,25 @@ class EventTranslator:
                 "prompt": value.get("prompt", ""),
             }
         else:
-            requests = value if isinstance(value, list) else [value]
+            per_call = False
+            if isinstance(value, dict) and value.get("type") == "tool_approval":
+                # langchain HITL per_call mode: one ToolApprovalRequest per interrupt.
+                requests = [value]
+                per_call = True
+            elif isinstance(value, dict) and "action_requests" in value:
+                # langchain HITL batched mode: HITLRequest.
+                requests = value["action_requests"]
+            else:
+                requests = value if isinstance(value, list) else [value]
             payload = {
                 "interrupt_id": interrupt_id,
                 "kind": "tool_approval",
                 "requests": [self._normalize_approval(r) for r in requests],
             }
+            if per_call:
+                payload["per_call"] = True
         self._close_streams()
-        self._new_block(**payload, resolved=False, decision=None)
+        self._new_block("interrupt", **payload, resolved=False, decision=None)
         return payload
 
     @staticmethod

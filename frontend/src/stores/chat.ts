@@ -149,13 +149,25 @@ function applyEvent(
         },
       ]);
       break;
-    case 'interrupt':
-      set(() => ({ runStatus: 'waiting_user' }));
-      patchBlocks((blocks) => [
-        ...blocks,
-        { id: `intr-${ev.payload.interrupt_id}`, ...ev.payload, resolved: false } as Block,
-      ]);
+    case 'interrupt': {
+      // Stream replay (resume / reattach) re-delivers old interrupts: dedupe by id.
+      const blockId = `intr-${ev.payload.interrupt_id}`;
+      const last = [...get().messages].reverse().find((m) => m.role === 'assistant');
+      const exists = (last?.blocks_json ?? []).some((b) => b.id === blockId);
+      if (!exists) {
+        set(() => ({ runStatus: 'waiting_user' }));
+        patchBlocks((blocks) => [
+          ...blocks,
+          {
+            id: blockId,
+            type: 'interrupt',
+            ...ev.payload,
+            resolved: false,
+          } as Block,
+        ]);
+      }
       break;
+    }
     case 'interrupt_resolved':
       patchBlocks((blocks) =>
         blocks.map((b) =>

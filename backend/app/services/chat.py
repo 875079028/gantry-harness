@@ -175,11 +175,15 @@ async def _produce(
         interrupts = _extract_interrupts(state)
         if interrupts:
             handle.status = RunStatus.WAITING_USER
+            payloads = []
             for intr in interrupts:
                 payload = translator.add_interrupt(intr.id, intr.value)
                 handle.pending_interrupts[intr.id] = payload
-                handle.publish("interrupt", payload)
+                payloads.append(payload)
+            # Persist before publishing: a fast resume must read committed blocks.
             await _persist_progress(handle, translator)
+            for payload in payloads:
+                handle.publish("interrupt", payload)
         else:
             await handle.finish(RunStatus.DONE)
     except asyncio.CancelledError:
@@ -252,7 +256,13 @@ async def start_chat(
 
     graph_config = {"configurable": {"thread_id": thread_id(user.id, conv.id)}}
     message_content = build_message_content(user.id, content, attachment_dicts)
-    graph_input = {"messages": [{"role": "user", "content": message_content}]}
+    # skills_metadata=None forces SkillsMiddleware to rescan /skills/ each run;
+    # otherwise the empty list cached in this thread's checkpoint would survive
+    # skill installs/enable toggles for the whole conversation.
+    graph_input = {
+        "messages": [{"role": "user", "content": message_content}],
+        "skills_metadata": None,
+    }
     handle.task = asyncio.create_task(
         _produce(handle, agent, graph_input, graph_config, translator)
     )
@@ -277,19 +287,32 @@ async def resume_run(
     if payload["kind"] == "user_input":
         resume_value: Any = body.answer or ""
     else:
+        requests = payload.get("requests", [])
         if body.decision == "approve":
-            decision = {"type": "accept"}
+            decision: dict = {"type": "approve"}
         elif body.decision == "edit":
-            decision = {"type": "edit", "args": body.edited_args or {}}
+            decision = {
+                "type": "edit",
+                "edited_action": {
+                    "name": requests[0]["tool_name"] if requests else "",
+                    "args": body.edited_args or {},
+                },
+            }
         else:
             decision = {"type": "reject", "message": body.answer or "用户拒绝了该操作"}
-        resume_value = [decision] * max(len(payload.get("requests", [])), 1)
+        decisions = [decision] * max(len(requests), 1)
+        # per_call mode answers a single Decision; batched mode wraps in HITLResponse.
+        resume_value = (
+            decisions[0] if payload.get("per_call") else {"decisions": decisions}
+        )
 
     message = await db.get(Message, handle.message_id)
     translator = EventTranslator(message.blocks_json if message else [])
     translator.resolve_interrupt(
         body.interrupt_id, body.decision, body.answer
     )
+    # Finalize must persist THIS segment's translator, not the start_chat one.
+    handle.finalize = _make_finalize(handle, translator)
     handle.pending_interrupts.clear()
     handle.status = RunStatus.RUNNING
     handle.publish(

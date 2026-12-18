@@ -298,6 +298,10 @@ body {
   color: #4f46e5;
 }
 
+.file-node-actions .file-node-delete:hover {
+  color: #ef4444;
+}
+
 .file-node-actions .path-copy {
   cursor: pointer;
   font-weight: 700;

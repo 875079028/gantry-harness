@@ -5,7 +5,6 @@ import {
   LoadingOutlined,
   PaperClipOutlined,
   RobotOutlined,
-  StopOutlined,
 } from '@ant-design/icons';
 import { Sender } from '@ant-design/x';
 import { Button, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
@@ -158,13 +157,6 @@ export default function ChatPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             {runStatus === 'running' && <Tag color="processing">回答中</Tag>}
             {runStatus === 'waiting_user' && <Tag color="warning">等待你的回复</Tag>}
-            {busy && (
-              <Tooltip title="停止当前回答">
-                <Button danger icon={<StopOutlined />} onClick={() => void stop()}>
-                  停止
-                </Button>
-              </Tooltip>
-            )}
             <Tooltip title={busy ? '回答进行中，不能切换模型' : '切换本会话使用的大模型'}>
               <Select
                 style={{ width: 200 }}
@@ -246,9 +238,8 @@ export default function ChatPage() {
             value={input}
             onChange={setInput}
             onSubmit={handleSend}
-            loading={runStatus === 'running'}
+            loading={busy}
             onCancel={() => void stop()}
-            disabled={runStatus === 'waiting_user'}
             onPasteFile={(file) => void uploadFile(file)}
             placeholder={
               runStatus === 'waiting_user'
