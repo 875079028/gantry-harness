@@ -38,7 +38,7 @@ export default function LoginPage() {
         await login(values.username, values.password);
       } else {
         await register(values.username, values.password);
-        message.success('注册成功，欢迎加入 Gantry');
+        message.success('注册成功');
       }
       const from = (location.state as { from?: string } | null)?.from ?? '/';
       navigate(from, { replace: true });
@@ -55,20 +55,19 @@ export default function LoginPage() {
         <div className="login-logo">G</div>
         <h1>Gantry</h1>
         <p>
-          基于 deepagents 的 Agent Harness 平台。规划、工具调用、长期记忆，
-          让大模型成为可靠的工作伙伴。
+          基于 deepagents 的 Agent Harness 平台，支持任务规划、工具调用、人工审批与跨会话记忆。
         </p>
         <div className="login-features">
-          <span>◆ 流式对话 · 思考 / 工具 / 规划全过程可视</span>
-          <span>◆ 跨会话长期记忆 · 用户级数据隔离</span>
-          <span>◆ 多模型自由切换 · OpenAI 兼容协议</span>
-          <span>◆ 人工审批 · 关键操作由你把关</span>
+          <span>流式对话，思考 / 工具 / 规划全过程可视</span>
+          <span>跨会话长期记忆，用户级数据隔离</span>
+          <span>多模型切换，OpenAI 兼容协议</span>
+          <span>敏感操作人工审批</span>
         </div>
       </div>
       <div className="login-form-side">
         <div className="login-card">
-          <h2 style={{ marginBottom: 4 }}>欢迎使用</h2>
-          <p style={{ color: '#9ca3af', marginTop: 0 }}>登录以继续你的工作</p>
+          <h2 style={{ marginBottom: 4 }}>开始使用</h2>
+          <p style={{ color: '#9ca3af', marginTop: 0 }}>登录或注册账号</p>
           <Tabs
             activeKey={tab}
             onChange={(key) => {
