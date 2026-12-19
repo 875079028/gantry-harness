@@ -8,6 +8,7 @@ import McpPage from './pages/McpPage';
 import PlaceholderPage from './pages/PlaceholderPage';
 import SettingsPage from './pages/SettingsPage';
 import SkillsPage from './pages/SkillsPage';
+import TasksPage from './pages/TasksPage';
 import { useAuth } from './stores/auth';
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -50,10 +51,7 @@ export default function App() {
       >
         <Route index element={<Navigate to="/chat" replace />} />
         <Route path="/chat" element={<ChatPage />} />
-        <Route
-          path="/tasks"
-          element={<PlaceholderPage title="定时任务" description="按计划自动运行 Agent 任务，执行记录可追溯。" />}
-        />
+        <Route path="/tasks" element={<TasksPage />} />
         <Route path="/skills" element={<SkillsPage />} />
         <Route path="/mcp" element={<McpPage />} />
         <Route

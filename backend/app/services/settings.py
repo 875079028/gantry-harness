@@ -16,6 +16,7 @@ DEFAULTS: dict[str, Any] = {
         "execute_rules": [],
         "delete_approval": True,
         "memory_write_approval": True,
+        "schedule_approval": True,
     },
 }
 

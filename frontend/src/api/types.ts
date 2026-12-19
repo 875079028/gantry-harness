@@ -3,6 +3,7 @@
 export interface User {
   id: number;
   username: string;
+  nickname: string;
   role: 'admin' | 'member';
   created_at: string;
 }
@@ -151,6 +152,25 @@ export interface SecuritySettings {
   execute_rules: ExecuteRule[];
   delete_approval: boolean;
   memory_write_approval: boolean;
+  schedule_approval: boolean;
+}
+
+export interface ScheduledTask {
+  id: number;
+  conversation_id: number;
+  conversation_title: string;
+  name: string;
+  prompt: string;
+  cron: string;
+  schedule_text: string;
+  run_once: boolean;
+  enabled: boolean;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  last_run_status: 'done' | 'error' | 'skipped' | 'waiting_user' | 'stopped' | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface UploadedFile {

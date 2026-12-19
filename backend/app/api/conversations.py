@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
@@ -15,6 +15,7 @@ from app.models import (
     ModelConfig,
     ModelKind,
     Run,
+    ScheduledTask,
     User,
 )
 from app.schemas import (
@@ -59,15 +60,21 @@ async def _validate_chat_config(db: AsyncSession, config_id: int) -> None:
 
 @router.get("", response_model=list[ConversationOut])
 async def list_conversations(
+    q: str | None = Query(None, max_length=100),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    stmt = select(Conversation).where(Conversation.user_id == user.id)
+    keyword = (q or "").strip()
+    if keyword:
+        # Case-insensitive substring match; autoescape treats %/_ literally.
+        stmt = stmt.where(
+            func.lower(Conversation.title).contains(keyword.lower(), autoescape=True)
+        )
     stmt = (
-        select(Conversation)
-        .where(Conversation.user_id == user.id)
-        .order_by(Conversation.last_message_at.desc().nulls_last(), Conversation.id.desc())
+        stmt.order_by(Conversation.last_message_at.desc().nulls_last(), Conversation.id.desc())
         .limit(limit)
         .offset(offset)
     )
@@ -154,6 +161,8 @@ async def delete_conversation(
         raise HTTPException(status.HTTP_409_CONFLICT, "回答进行中，不能删除会话")
     await db.execute(delete(Run).where(Run.conversation_id == conv.id))
     await db.execute(delete(Message).where(Message.conversation_id == conv.id))
+    # Tasks fire into this conversation; they go away with it.
+    await db.execute(delete(ScheduledTask).where(ScheduledTask.conversation_id == conv.id))
     await db.delete(conv)
     await db.commit()
     # Best-effort cleanup of the LangGraph thread.

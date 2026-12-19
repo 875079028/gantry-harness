@@ -80,7 +80,12 @@ async def _next_seq(db: AsyncSession, conversation_id: int) -> int:
 
 
 async def _get_agent(
-    db: AsyncSession, factory: Any, user: User, conv: Conversation, config: ModelConfig
+    db: AsyncSession,
+    factory: Any,
+    user: User,
+    conv: Conversation,
+    config: ModelConfig,
+    permission_mode: str | None = None,
 ) -> Any:
     skills_count = await db.scalar(
         select(func.count()).select_from(Skill).where(Skill.enabled.is_(True))
@@ -95,7 +100,7 @@ async def _get_agent(
         config,
         bool(skills_count),
         mcp_servers,
-        permission_mode=conv.permission_mode,
+        permission_mode=permission_mode or conv.permission_mode,
         security=security,
     )
 
@@ -212,7 +217,10 @@ async def start_chat(
     conv: Conversation,
     content: str,
     attachments: list[AttachmentRef] | None = None,
+    permission_mode: str | None = None,
 ) -> RunHandle:
+    """permission_mode overrides the conversation's mode for this run only
+    (scheduled tasks fire unattended and default to allow_all)."""
     if manager.get_active(conv.id) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "当前对话正在回答中")
     model_config = await resolve_chat_model(db, conv)
@@ -225,7 +233,7 @@ async def start_chat(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"当前模型「{model_config.name}」不支持图片输入，请移除图片或更换模型",
         )
-    agent = await _get_agent(db, factory, user, conv, model_config)
+    agent = await _get_agent(db, factory, user, conv, model_config, permission_mode)
 
     attachment_dicts = [a.model_dump() for a in (attachments or [])]
     seq = await _next_seq(db, conv.id)

@@ -679,6 +679,23 @@ function SecurityTab() {
             onChange={(v) => patch({ memory_write_approval: v })}
           />
         </div>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginTop: 16,
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 500 }}>定时任务变更需要审批</div>
+            <div style={{ color: '#9ca3af', fontSize: 12 }}>助手创建、修改或删除定时任务前暂停等待批准</div>
+          </div>
+          <Switch
+            checked={settings.schedule_approval}
+            onChange={(v) => patch({ schedule_approval: v })}
+          />
+        </div>
       </Card>
       <Button type="primary" loading={saving} onClick={() => void save()}>
         保存安全设置

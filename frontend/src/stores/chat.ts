@@ -20,6 +20,8 @@ interface ChatState {
   conversations: Conversation[];
   convHasMore: boolean;
   convLoading: boolean;
+  // Sidebar title keyword; empty means browsing the full history.
+  convQuery: string;
   activeId: number | null;
   messages: Message[];
   models: ModelConfig[];
@@ -30,9 +32,11 @@ interface ChatState {
 
   loadConversations: () => Promise<void>;
   loadMoreConversations: () => Promise<void>;
+  searchConversations: (query: string) => Promise<void>;
   loadModels: () => Promise<void>;
   createConversation: () => Promise<number | null>;
   selectConversation: (id: number) => Promise<void>;
+  checkBackendRun: () => Promise<void>;
   deleteConversation: (id: number) => Promise<void>;
   switchModel: (modelId: number) => Promise<void>;
   switchPermissionMode: (mode: PermissionMode) => Promise<void>;
@@ -315,10 +319,48 @@ export const useChat = create<ChatState>((set, get) => {
     }, 1000);
   };
 
+  /** Load history for the active conversation and attach if a run is live. */
+  const loadAndAttach = async (id: number) => {
+    try {
+      const [messages, run] = await Promise.all([
+        api<Message[]>(`/conversations/${id}/messages`),
+        api<RunInfo | null>(`/conversations/${id}/run`),
+      ]);
+      if (get().activeId !== id) return;
+      set({ messages, loadingMessages: false });
+      if (run && (run.status === 'running' || run.status === 'waiting_user')) {
+        set({ runStatus: run.status === 'waiting_user' ? 'waiting_user' : 'running' });
+        const last = messages[messages.length - 1];
+        if (!last || last.role !== 'assistant' || last.status !== 'running') {
+          set((s) => ({
+            messages: [
+              ...s.messages,
+              {
+                id: run.message_id ?? -Date.now(),
+                conversation_id: id,
+                seq: (last?.seq ?? 0) + 1,
+                role: 'assistant',
+                content: '',
+                blocks_json: [],
+                status: 'running',
+                usage_json: null,
+                created_at: new Date().toISOString(),
+              },
+            ],
+          }));
+        }
+        attach(id, `/conversations/${id}/stream`, 'GET');
+      }
+    } catch {
+      set({ loadingMessages: false });
+    }
+  };
+
   return {
     conversations: [],
     convHasMore: false,
     convLoading: false,
+    convQuery: '',
     activeId: null,
     messages: [],
     models: [],
@@ -330,10 +372,11 @@ export const useChat = create<ChatState>((set, get) => {
       if (get().convLoading) return;
       // Refresh keeps however many items were already loaded (backend caps at 100).
       const limit = Math.min(100, Math.max(CONV_PAGE_SIZE, get().conversations.length));
+      const q = get().convQuery.trim();
       set({ convLoading: true });
       try {
         const conversations = await api<Conversation[]>(
-          `/conversations?limit=${limit}&offset=0`,
+          `/conversations?limit=${limit}&offset=0${q ? `&q=${encodeURIComponent(q)}` : ''}`,
         );
         set({ conversations, convHasMore: conversations.length === limit });
       } finally {
@@ -343,10 +386,13 @@ export const useChat = create<ChatState>((set, get) => {
 
     loadMoreConversations: async () => {
       if (get().convLoading || !get().convHasMore) return;
+      const q = get().convQuery.trim();
       set({ convLoading: true });
       try {
         const items = await api<Conversation[]>(
-          `/conversations?limit=${CONV_PAGE_SIZE}&offset=${get().conversations.length}`,
+          `/conversations?limit=${CONV_PAGE_SIZE}&offset=${get().conversations.length}${
+            q ? `&q=${encodeURIComponent(q)}` : ''
+          }`,
         );
         set((s) => {
           // Offset can drift after create/delete: dedupe by id.
@@ -359,6 +405,13 @@ export const useChat = create<ChatState>((set, get) => {
       } finally {
         set({ convLoading: false });
       }
+    },
+
+    searchConversations: async (query) => {
+      // No equality short-circuit: a previous load may have failed or been
+      // skipped, and Enter / clear must always be able to re-trigger it.
+      set({ convQuery: query });
+      await get().loadConversations();
     },
 
     loadModels: async () => {
@@ -384,39 +437,25 @@ export const useChat = create<ChatState>((set, get) => {
       if (get().activeId === id) return;
       closeCurrentStream();
       set({ activeId: id, messages: [], runStatus: 'idle', loadingMessages: true });
+      await loadAndAttach(id);
+    },
+
+    checkBackendRun: async () => {
+      // Idle watch: a scheduled task may have fired into the open conversation
+      // without any frontend request; pick the run up and stream it live.
+      const id = get().activeId;
+      if (id === null || get().runStatus !== 'idle' || get().loadingMessages) return;
+      let run: RunInfo | null = null;
       try {
-        const [messages, run] = await Promise.all([
-          api<Message[]>(`/conversations/${id}/messages`),
-          api<RunInfo | null>(`/conversations/${id}/run`),
-        ]);
-        if (get().activeId !== id) return;
-        set({ messages, loadingMessages: false });
-        if (run && (run.status === 'running' || run.status === 'waiting_user')) {
-          set({ runStatus: run.status === 'waiting_user' ? 'waiting_user' : 'running' });
-          const last = messages[messages.length - 1];
-          if (!last || last.role !== 'assistant' || last.status !== 'running') {
-            set((s) => ({
-              messages: [
-                ...s.messages,
-                {
-                  id: run.message_id ?? -Date.now(),
-                  conversation_id: id,
-                  seq: (last?.seq ?? 0) + 1,
-                  role: 'assistant',
-                  content: '',
-                  blocks_json: [],
-                  status: 'running',
-                  usage_json: null,
-                  created_at: new Date().toISOString(),
-                },
-              ],
-            }));
-          }
-          attach(id, `/conversations/${id}/stream`, 'GET');
-        }
+        run = await api<RunInfo | null>(`/conversations/${id}/run`);
       } catch {
-        set({ loadingMessages: false });
+        return;
       }
+      if (!run || (run.status !== 'running' && run.status !== 'waiting_user')) return;
+      if (get().activeId !== id || get().runStatus !== 'idle') return;
+      closeCurrentStream();
+      set({ messages: [], loadingMessages: true });
+      await loadAndAttach(id);
     },
 
     deleteConversation: async (id) => {

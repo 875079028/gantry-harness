@@ -58,11 +58,23 @@ class RunStatus:
     ACTIVE = (RUNNING, WAITING_USER)
 
 
+class ScheduledTaskStatus:
+    """Summary of a task's latest trigger, shown on the task card."""
+
+    DONE = "done"
+    ERROR = "error"
+    SKIPPED = "skipped"  # conversation busy at fire time
+    WAITING_USER = "waiting_user"  # run paused on an approval / question
+
+
 class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Login account: an email address for new registrations (legacy admin may
+    # hold a plain name; login does not enforce the format).
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    nickname: Mapped[str] = mapped_column(String(32), default="", server_default="")
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(16), default=Role.MEMBER)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -192,6 +204,41 @@ class McpServer(Base):
     config_json: Mapped[dict] = mapped_column(JSON, default=dict)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ScheduledTask(Base):
+    """A cron-scheduled chat trigger bound to its creating conversation.
+
+    Firing sends ``prompt`` as a user message into the conversation via the
+    normal chat pipeline, so the chat history IS the execution log; the
+    last_run_* columns are only a card-facing summary.
+    """
+
+    __tablename__ = "scheduled_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(64))
+    prompt: Mapped[str] = mapped_column(Text)
+    # 5-field cron expression, evaluated in the server's local timezone.
+    cron: Mapped[str] = mapped_column(String(64))
+    schedule_text: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    run_once: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    # Naive UTC, like every DateTime column here; NULL while paused.
+    next_run_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True, index=True
+    )
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_run_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()

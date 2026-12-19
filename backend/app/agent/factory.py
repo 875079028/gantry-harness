@@ -31,7 +31,7 @@ from langchain.agents.middleware import (
 from langchain_core.messages import SystemMessage
 from langchain_openai import ChatOpenAI
 
-from app.agent.tools import ask_user
+from app.agent.tools import ask_user, make_schedule_tool
 from app.core.config import settings
 from app.core.crypto import decrypt_secret
 from app.models import McpServer, ModelConfig, PermissionMode
@@ -49,6 +49,9 @@ SYSTEM_PROMPT = """你是 Gantry 平台上的智能助手，能够规划任务�
 - 工作文件一律放在 /workspace/ 目录下，在其中读写文件无需审批。
 - 用户上传的原始文件在 /uploads/ 目录（只读），可用 read_file 回读；图片与文档内容已随消息提供，无需重复读取。
 - /skills/ 是只读技能目录，不要尝试修改其中的文件。
+- 用户要求定时/定期自动做某事时，用 manage_scheduled_task 创建定时任务（5 段 cron，服务器本地时区），
+  到点系统会在本会话自动执行任务提示词（无人值守，默认放行所有权限审批）；创建后告知用户下次执行时间。
+  禁止用 crontab、at、systemd timer 等系统级手段实现定时任务。
 - 删除文件（delete）、执行 shell 命令（execute）、写入长期记忆等敏感操作按平台安全设置可能需要用户审批，被拦截时等待批准，不要反复重试。
 - execute 工具在真实 shell 中执行命令，工作目录就是用户工作区的真实磁盘目录。
   注意：/workspace/、/uploads/ 等虚拟路径在 shell 命令中不存在，shell 里一律使用相对路径
@@ -149,6 +152,13 @@ def _approval_config(
         interrupt_on["execute"] = execute
     if security.get("delete_approval", True):
         interrupt_on["delete"] = True
+    if security.get("schedule_approval", True):
+        # Scheduled tasks run autonomously later: gate their mutations, but
+        # let the read-only list action through without approval.
+        interrupt_on["manage_scheduled_task"] = InterruptOnConfig(
+            allowed_decisions=["approve", "reject", "edit"],
+            when=lambda req: req.tool_call["args"].get("action") != "list",
+        )
     return permissions, interrupt_on or None
 
 
@@ -188,6 +198,7 @@ class AgentFactory:
             return agent
         agent = await self._build(
             user_id,
+            conversation_id,
             config,
             skills_enabled,
             mcp_servers or [],
@@ -202,6 +213,7 @@ class AgentFactory:
     async def _build(
         self,
         user_id: int,
+        conversation_id: int,
         config: ModelConfig,
         skills_enabled: bool,
         mcp_servers: list[McpServer],
@@ -255,7 +267,11 @@ class AgentFactory:
                 ),
             },
         )
-        tools = [ask_user, *await load_enabled_tools(mcp_servers)]
+        tools = [
+            ask_user,
+            make_schedule_tool(user_id, conversation_id),
+            *await load_enabled_tools(mcp_servers),
+        ]
         permissions, interrupt_on = _approval_config(permission_mode, security)
         return create_deep_agent(
             model=model,

@@ -43,10 +43,11 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
         select(func.count()).select_from(User).where(User.username == body.username)
     )
     if exists:
-        raise HTTPException(status.HTTP_409_CONFLICT, "用户名已存在")
+        raise HTTPException(status.HTTP_409_CONFLICT, "该邮箱已注册")
     user_count = await db.scalar(select(func.count()).select_from(User))
     user = User(
         username=body.username,
+        nickname=body.nickname,
         password_hash=hash_password(body.password),
         role=Role.ADMIN if user_count == 0 else Role.MEMBER,
     )
@@ -60,7 +61,7 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
 async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)):
     user = await db.scalar(select(User).where(User.username == body.username))
     if user is None or not verify_password(body.password, user.password_hash):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "用户名或密码错误")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "邮箱或密码错误")
     if not user.is_active:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "账号已禁用")
     return _token_pair(user)
@@ -83,13 +84,21 @@ async def me(user: User = Depends(get_current_user)):
     return user
 
 
-@router.post("/password", status_code=204)
+@router.post("/password", response_model=UserOut)
 async def change_password(
     body: PasswordChangeRequest,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    if not verify_password(body.old_password, user.password_hash):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "原密码错误")
-    user.password_hash = hash_password(body.new_password)
+    """Update nickname and/or password; changing password requires the old one."""
+    if body.new_password is None and body.nickname is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "没有需要修改的内容")
+    if body.new_password is not None:
+        if not body.old_password or not verify_password(body.old_password, user.password_hash):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "原密码错误")
+        user.password_hash = hash_password(body.new_password)
+    if body.nickname is not None:
+        user.nickname = body.nickname
     await db.commit()
+    await db.refresh(user)
+    return user

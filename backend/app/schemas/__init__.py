@@ -8,13 +8,19 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # ---------- auth ----------
 
+# 1-6 Chinese characters; shared by register and profile update.
+NICKNAME_PATTERN = r"^[\u4e00-\u9fa5]{1,6}$"
+
 
 class RegisterRequest(BaseModel):
-    username: str = Field(min_length=3, max_length=64, pattern=r"^[\w.-]+$")
+    # Account is an email address; stored in the legacy `username` column.
+    username: str = Field(max_length=64, pattern=r"^[\w.+-]+@[\w-]+(\.[\w-]+)+$")
+    nickname: str = Field(pattern=NICKNAME_PATTERN)
     password: str = Field(min_length=6, max_length=128)
 
 
 class LoginRequest(BaseModel):
+    # No format check: legacy accounts (e.g. seeded admin) are not emails.
     username: str
     password: str
 
@@ -24,8 +30,11 @@ class RefreshRequest(BaseModel):
 
 
 class PasswordChangeRequest(BaseModel):
-    old_password: str
-    new_password: str = Field(min_length=6, max_length=128)
+    """Profile update: nickname and/or password; password pair optional."""
+
+    old_password: str | None = None
+    new_password: str | None = Field(default=None, min_length=6, max_length=128)
+    nickname: str | None = Field(default=None, pattern=NICKNAME_PATTERN)
 
 
 class UserOut(BaseModel):
@@ -33,6 +42,7 @@ class UserOut(BaseModel):
 
     id: int
     username: str
+    nickname: str
     role: str
     created_at: datetime
 
@@ -218,6 +228,39 @@ class SecuritySettings(BaseModel):
     execute_rules: list[ExecuteRule] = Field(default_factory=list, max_length=100)
     delete_approval: bool = True
     memory_write_approval: bool = True
+    schedule_approval: bool = True
+
+
+# ---------- scheduled tasks ----------
+
+
+class ScheduledTaskOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    conversation_id: int
+    conversation_title: str = ""  # populated by the API layer via join
+    name: str
+    prompt: str
+    cron: str
+    schedule_text: str
+    run_once: bool
+    enabled: bool
+    next_run_at: datetime | None
+    last_run_at: datetime | None
+    last_run_status: str | None
+    last_error: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ScheduledTaskUpdate(BaseModel):
+    """Creation is chat-tool only; the page may edit / pause / resume."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    prompt: str | None = Field(default=None, min_length=1, max_length=32000)
+    cron: str | None = Field(default=None, min_length=1, max_length=64)
+    enabled: bool | None = None
 
 
 # ---------- skills / mcp ----------

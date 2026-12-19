@@ -3,10 +3,10 @@ import {
   BookOutlined,
   ClockCircleOutlined,
   DeleteOutlined,
-  KeyOutlined,
   LogoutOutlined,
   MessageOutlined,
   PlusOutlined,
+  SearchOutlined,
   SettingOutlined,
   ThunderboltOutlined,
   UserOutlined,
@@ -24,9 +24,10 @@ import {
   Tag,
   message,
 } from 'antd';
-import { useEffect, useState, type UIEvent } from 'react';
+import { useEffect, useRef, useState, type UIEvent } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
+import type { User } from '../api/types';
 import { useAuth } from '../stores/auth';
 import { useChat } from '../stores/chat';
 import logo from '../../logo.png';
@@ -43,7 +44,7 @@ const MENU_ITEMS = [
 export default function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, logout } = useAuth();
+  const { user, logout, setUser } = useAuth();
   // Select only what the sidebar needs: streaming message updates must not
   // re-render the whole layout on every token.
   const conversations = useChat((s) => s.conversations);
@@ -54,31 +55,64 @@ export default function AppLayout() {
   const loadMoreConversations = useChat((s) => s.loadMoreConversations);
   const selectConversation = useChat((s) => s.selectConversation);
   const deleteConversation = useChat((s) => s.deleteConversation);
+  const searchConversations = useChat((s) => s.searchConversations);
   const newChat = useChat((s) => s.newChat);
   const [pwdOpen, setPwdOpen] = useState(false);
   const [pwdLoading, setPwdLoading] = useState(false);
   const [pwdForm] = Form.useForm();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const searchTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     void loadConversations();
   }, [loadConversations]);
 
-  const changePassword = async () => {
+  useEffect(() => () => window.clearTimeout(searchTimer.current), []);
+
+  const doSearch = (value: string) => {
+    window.clearTimeout(searchTimer.current);
+    void searchConversations(value).catch((err) =>
+      message.error(err instanceof Error ? err.message : '搜索失败'),
+    );
+  };
+
+  const onSearchChange = (value: string) => {
+    setSearchText(value);
+    window.clearTimeout(searchTimer.current);
+    searchTimer.current = window.setTimeout(() => doSearch(value), 300);
+  };
+
+  const toggleSearch = () => {
+    window.clearTimeout(searchTimer.current);
+    if (searchOpen) {
+      // Closing the search box restores the full history.
+      setSearchText('');
+      doSearch('');
+    }
+    setSearchOpen(!searchOpen);
+  };
+
+  const saveProfile = async () => {
     const values = await pwdForm.validateFields();
     setPwdLoading(true);
     try {
-      await api('/auth/password', {
+      const updated = await api<User>('/auth/password', {
         method: 'POST',
         body: JSON.stringify({
-          old_password: values.old_password,
-          new_password: values.new_password,
+          nickname: values.nickname,
+          // 新密码留空则只改昵称。
+          ...(values.new_password
+            ? { old_password: values.old_password, new_password: values.new_password }
+            : {}),
         }),
       });
-      message.success('密码已修改');
+      setUser(updated);
+      message.success('已保存');
       setPwdOpen(false);
       pwdForm.resetFields();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '修改失败');
+      message.error(err instanceof Error ? err.message : '保存失败');
     } finally {
       setPwdLoading(false);
     }
@@ -122,7 +156,27 @@ export default function AppLayout() {
           style={{ borderInlineEnd: 'none', padding: '0 10px' }}
         />
         <div className="history-section">
-          <div className="history-title">历史对话</div>
+          <div className="history-title">
+            <span>历史对话</span>
+            <SearchOutlined
+              className={`history-search-btn${searchOpen ? ' active' : ''}`}
+              onClick={toggleSearch}
+            />
+          </div>
+          {searchOpen && (
+            <div className="history-search">
+              <Input
+                size="small"
+                allowClear
+                autoFocus
+                prefix={<SearchOutlined style={{ color: '#c0c4cc' }} />}
+                placeholder="搜索对话标题"
+                value={searchText}
+                onChange={(e) => onSearchChange(e.target.value)}
+                onPressEnter={() => doSearch(searchText)}
+              />
+            </div>
+          )}
           <div className="history-list" onScroll={onHistoryScroll}>
             {conversations.map((conv) => (
               <div
@@ -154,7 +208,7 @@ export default function AppLayout() {
             ))}
             {conversations.length === 0 && !convLoading && (
               <div style={{ textAlign: 'center', color: '#c0c4cc', padding: 16, fontSize: 12.5 }}>
-                暂无历史对话
+                {searchText.trim() ? '未找到相关对话' : '暂无历史对话'}
               </div>
             )}
             {convLoading && (
@@ -171,9 +225,9 @@ export default function AppLayout() {
             menu={{
               items: [
                 {
-                  key: 'password',
-                  icon: <KeyOutlined />,
-                  label: '修改密码',
+                  key: 'profile',
+                  icon: <UserOutlined />,
+                  label: '个人设置',
                   onClick: () => setPwdOpen(true),
                 },
                 {
@@ -191,7 +245,7 @@ export default function AppLayout() {
           >
             <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10 }}>
               <Avatar style={{ background: '#4f46e5' }} icon={<UserOutlined />} />
-              <span style={{ fontWeight: 500 }}>{user?.username}</span>
+              <span style={{ fontWeight: 500 }}>{user?.nickname || user?.username}</span>
               {user?.role === 'admin' && <Tag color="purple">管理员</Tag>}
             </div>
           </Dropdown>
@@ -201,37 +255,59 @@ export default function AppLayout() {
         </Layout.Content>
       </Layout>
       <Modal
-        title="修改密码"
+        title="个人设置"
         open={pwdOpen}
         onCancel={() => setPwdOpen(false)}
-        onOk={() => void changePassword()}
+        onOk={() => void saveProfile()}
+        okText="保存"
         confirmLoading={pwdLoading}
         destroyOnClose
       >
-        <Form form={pwdForm} layout="vertical" style={{ marginTop: 16 }}>
+        <Form
+          form={pwdForm}
+          layout="vertical"
+          style={{ marginTop: 16 }}
+          initialValues={{ nickname: user?.nickname }}
+        >
+          <Form.Item
+            name="nickname"
+            label="昵称"
+            rules={[
+              { required: true, message: '请输入昵称' },
+              { pattern: /^[\u4e00-\u9fa5]{1,6}$/, message: '昵称为 1-6 个汉字' },
+            ]}
+          >
+            <Input placeholder="昵称（1-6 个汉字）" maxLength={6} />
+          </Form.Item>
           <Form.Item
             name="old_password"
             label="原密码"
-            rules={[{ required: true, message: '请输入原密码' }]}
+            dependencies={['new_password']}
+            rules={[
+              ({ getFieldValue }) => ({
+                required: !!getFieldValue('new_password'),
+                message: '请输入原密码',
+              }),
+            ]}
           >
-            <Input.Password autoComplete="current-password" />
+            <Input.Password placeholder="不改密码可留空" autoComplete="current-password" />
           </Form.Item>
           <Form.Item
             name="new_password"
             label="新密码"
-            rules={[
-              { required: true, message: '请输入新密码' },
-              { min: 6, message: '密码至少 6 位' },
-            ]}
+            rules={[{ min: 6, message: '密码至少 6 位' }]}
           >
-            <Input.Password autoComplete="new-password" />
+            <Input.Password placeholder="留空则不修改密码" autoComplete="new-password" />
           </Form.Item>
           <Form.Item
             name="confirm"
             label="确认新密码"
             dependencies={['new_password']}
             rules={[
-              { required: true, message: '请确认新密码' },
+              ({ getFieldValue }) => ({
+                required: !!getFieldValue('new_password'),
+                message: '请确认新密码',
+              }),
               ({ getFieldValue }) => ({
                 validator(_, value) {
                   if (!value || getFieldValue('new_password') === value) {

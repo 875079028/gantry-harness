@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: cab3eb26814d
+Revision ID: c7ca183a8ba2
 Revises: 
-Create Date: 2026-12-19 15:34:27.854988
+Create Date: 2026-12-19 19:34:09.944158
 
 """
 from typing import Sequence, Union
@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = 'cab3eb26814d'
+revision: str = 'c7ca183a8ba2'
 down_revision: Union[str, None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -22,6 +22,7 @@ def upgrade() -> None:
     op.create_table('users',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
     sa.Column('username', sa.String(length=64), nullable=False),
+    sa.Column('nickname', sa.String(length=32), server_default='', nullable=False),
     sa.Column('password_hash', sa.String(length=255), nullable=False),
     sa.Column('role', sa.String(length=16), nullable=False),
     sa.Column('is_active', sa.Boolean(), nullable=False),
@@ -129,6 +130,32 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f('ix_messages_conversation_id'), ['conversation_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_messages_user_id'), ['user_id'], unique=False)
 
+    op.create_table('scheduled_tasks',
+    sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
+    sa.Column('user_id', sa.Integer(), nullable=False),
+    sa.Column('conversation_id', sa.Integer(), nullable=False),
+    sa.Column('name', sa.String(length=64), nullable=False),
+    sa.Column('prompt', sa.Text(), nullable=False),
+    sa.Column('cron', sa.String(length=64), nullable=False),
+    sa.Column('schedule_text', sa.String(length=64), server_default='', nullable=False),
+    sa.Column('run_once', sa.Boolean(), nullable=False),
+    sa.Column('enabled', sa.Boolean(), nullable=False),
+    sa.Column('next_run_at', sa.DateTime(), nullable=True),
+    sa.Column('last_run_at', sa.DateTime(), nullable=True),
+    sa.Column('last_run_status', sa.String(length=16), nullable=True),
+    sa.Column('last_error', sa.Text(), nullable=True),
+    sa.Column('created_at', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.ForeignKeyConstraint(['conversation_id'], ['conversations.id'], ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['user_id'], ['users.id'], ),
+    sa.PrimaryKeyConstraint('id')
+    )
+    with op.batch_alter_table('scheduled_tasks', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_scheduled_tasks_conversation_id'), ['conversation_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_scheduled_tasks_enabled'), ['enabled'], unique=False)
+        batch_op.create_index(batch_op.f('ix_scheduled_tasks_next_run_at'), ['next_run_at'], unique=False)
+        batch_op.create_index(batch_op.f('ix_scheduled_tasks_user_id'), ['user_id'], unique=False)
+
     op.create_table('runs',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
     sa.Column('conversation_id', sa.Integer(), nullable=False),
@@ -155,6 +182,13 @@ def downgrade() -> None:
         batch_op.drop_index(batch_op.f('ix_runs_conversation_id'))
 
     op.drop_table('runs')
+    with op.batch_alter_table('scheduled_tasks', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_scheduled_tasks_user_id'))
+        batch_op.drop_index(batch_op.f('ix_scheduled_tasks_next_run_at'))
+        batch_op.drop_index(batch_op.f('ix_scheduled_tasks_enabled'))
+        batch_op.drop_index(batch_op.f('ix_scheduled_tasks_conversation_id'))
+
+    op.drop_table('scheduled_tasks')
     with op.batch_alter_table('messages', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_messages_user_id'))
         batch_op.drop_index(batch_op.f('ix_messages_conversation_id'))

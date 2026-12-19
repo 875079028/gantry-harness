@@ -1,4 +1,4 @@
-import { LockOutlined, UserOutlined } from '@ant-design/icons';
+import { LockOutlined, MailOutlined, UserOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Tabs, message } from 'antd';
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -9,6 +9,7 @@ import { useAuth } from '../stores/auth';
 interface FormValues {
   username: string;
   password: string;
+  nickname?: string;
   confirm?: string;
 }
 
@@ -37,7 +38,7 @@ export default function LoginPage() {
       if (tab === 'login') {
         await login(values.username, values.password);
       } else {
-        await register(values.username, values.password);
+        await register(values.username, values.password, values.nickname ?? '');
         message.success('注册成功');
       }
       const from = (location.state as { from?: string } | null)?.from ?? '/';
@@ -86,13 +87,26 @@ export default function LoginPage() {
             <Form.Item
               name="username"
               rules={[
-                { required: true, message: '请输入用户名' },
-                { min: 3, message: '用户名至少 3 个字符' },
-                { pattern: /^[\w.-]+$/, message: '仅限字母、数字、下划线、点、横线' },
+                { required: true, message: '请输入邮箱' },
+                // 登录不校验格式（兼容旧账号），仅注册要求邮箱格式。
+                ...(tab === 'register'
+                  ? [{ type: 'email' as const, message: '邮箱格式不正确' }]
+                  : []),
               ]}
             >
-              <Input prefix={<UserOutlined />} placeholder="用户名" autoComplete="username" />
+              <Input prefix={<MailOutlined />} placeholder="邮箱" autoComplete="email" />
             </Form.Item>
+            {tab === 'register' && (
+              <Form.Item
+                name="nickname"
+                rules={[
+                  { required: true, message: '请输入昵称' },
+                  { pattern: /^[\u4e00-\u9fa5]{1,6}$/, message: '昵称为 1-6 个汉字' },
+                ]}
+              >
+                <Input prefix={<UserOutlined />} placeholder="昵称（1-6 个汉字）" maxLength={6} />
+              </Form.Item>
+            )}
             <Form.Item
               name="password"
               rules={[

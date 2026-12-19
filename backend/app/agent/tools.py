@@ -1,7 +1,17 @@
 """Custom agent tools."""
 
+from datetime import timezone
+from typing import Literal
+
 from langchain_core.tools import tool
 from langgraph.types import interrupt
+from sqlalchemy import func, select
+
+from app.db import SessionLocal
+from app.models import ScheduledTask
+from app.services.scheduling import is_valid_cron, next_run
+
+MAX_TASKS_PER_USER = 20
 
 
 @tool
@@ -10,3 +20,120 @@ def ask_user(question: str) -> str:
     调用此工具向用户提问。工具返回值就是用户的回答。
     不要用它询问可以自行合理推断的细节。"""
     return interrupt({"kind": "user_input", "prompt": question})
+
+
+def _local_time(dt) -> str:
+    return dt.replace(tzinfo=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def _task_line(task: ScheduledTask) -> str:
+    state = "运行中" if task.enabled else "已暂停"
+    rule = task.schedule_text or task.cron
+    nxt = f"，下次执行 {_local_time(task.next_run_at)}" if task.next_run_at else ""
+    once = "，一次性" if task.run_once else ""
+    return f"#{task.id}「{task.name}」{state}，规则 {rule}{once}{nxt}"
+
+
+def make_schedule_tool(user_id: int, conversation_id: int):
+    """Build the schedule tool bound to one (user, conversation) pair.
+
+    Tasks fire as backend-triggered chats in the creating conversation, so
+    the tool must never touch another user's or conversation's rows.
+    """
+
+    @tool
+    async def manage_scheduled_task(
+        action: Literal["create", "list", "update", "delete"],
+        task_id: int | None = None,
+        name: str | None = None,
+        prompt: str | None = None,
+        cron: str | None = None,
+        schedule_text: str | None = None,
+        run_once: bool = False,
+        enabled: bool | None = None,
+    ) -> str:
+        """管理当前会话的定时任务。到点后系统会在本会话自动发送任务提示词并执行，结果留在聊天记录中。
+        action 取值：
+        - create：创建任务，必填 name、prompt、cron（5 段 cron 表达式，服务器本地时区，
+          如 "0 9 * * *" 表示每天 09:00）；可选 schedule_text（人类可读规则，如"每天 09:00"）、
+          run_once（true 表示执行一次后自动暂停）。prompt 是到点自动执行的完整指令，要自包含。
+        - list：列出当前会话的全部任务。
+        - update：按 task_id 修改，可改 name / prompt / cron / enabled（false 暂停，true 恢复）。
+        - delete：按 task_id 删除任务（不影响会话本身）。"""
+        async with SessionLocal() as db:
+            if action == "create":
+                if not (name and prompt and cron):
+                    return "创建失败：create 需要同时提供 name、prompt、cron"
+                if not is_valid_cron(cron):
+                    return f"创建失败：cron 表达式 {cron!r} 无效，需为 5 段（分 时 日 月 周）"
+                count = await db.scalar(
+                    select(func.count())
+                    .select_from(ScheduledTask)
+                    .where(ScheduledTask.user_id == user_id)
+                )
+                if (count or 0) >= MAX_TASKS_PER_USER:
+                    return f"创建失败：任务数已达上限 {MAX_TASKS_PER_USER}，请先删除不用的任务"
+                task = ScheduledTask(
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    name=name.strip()[:64],
+                    prompt=prompt,
+                    cron=cron,
+                    schedule_text=(schedule_text or "").strip()[:64],
+                    run_once=run_once,
+                    next_run_at=next_run(cron),
+                )
+                db.add(task)
+                await db.commit()
+                return f"已创建定时任务 {_task_line(task)}"
+
+            if action == "list":
+                tasks = (
+                    await db.scalars(
+                        select(ScheduledTask)
+                        .where(
+                            ScheduledTask.user_id == user_id,
+                            ScheduledTask.conversation_id == conversation_id,
+                        )
+                        .order_by(ScheduledTask.id)
+                    )
+                ).all()
+                if not tasks:
+                    return "当前会话还没有定时任务"
+                return "当前会话的定时任务：\n" + "\n".join(_task_line(t) for t in tasks)
+
+            # update / delete both need an owned task first.
+            task = await db.get(ScheduledTask, task_id) if task_id else None
+            if (
+                task is None
+                or task.user_id != user_id
+                or task.conversation_id != conversation_id
+            ):
+                return f"任务 #{task_id} 不存在或不属于当前会话，可先用 list 查看"
+
+            if action == "delete":
+                name = task.name
+                await db.delete(task)
+                await db.commit()
+                return f"已删除定时任务 #{task_id}「{name}」"
+
+            # action == "update"
+            if name is not None:
+                task.name = name.strip()[:64] or task.name
+            if prompt is not None:
+                task.prompt = prompt or task.prompt
+            if schedule_text is not None:
+                task.schedule_text = schedule_text.strip()[:64]
+            if cron is not None and cron != task.cron:
+                if not is_valid_cron(cron):
+                    return f"修改失败：cron 表达式 {cron!r} 无效，需为 5 段（分 时 日 月 周）"
+                task.cron = cron
+                if schedule_text is None:
+                    task.schedule_text = ""  # stale description; card falls back to cron
+            if enabled is not None:
+                task.enabled = enabled
+            task.next_run_at = next_run(task.cron) if task.enabled else None
+            await db.commit()
+            return f"已更新定时任务 {_task_line(task)}"
+
+    return manage_scheduled_task

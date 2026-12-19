@@ -148,6 +148,31 @@ body {
   font-size: 12px;
   color: #9ca3af;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.history-search-btn {
+  font-size: 13px;
+  color: #9ca3af;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.history-search-btn:hover,
+.history-search-btn.active {
+  color: #4f46e5;
+}
+
+.history-search {
+  flex-shrink: 0;
+  padding: 2px 12px 8px;
+}
+
+.history-search .ant-input-affix-wrapper {
+  border-radius: 8px;
+  font-size: 12.5px;
 }
 
 .history-list {

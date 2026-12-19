@@ -19,6 +19,7 @@ from app.api import (
     files,
     mcp_servers,
     model_configs,
+    scheduled_tasks,
     settings as settings_api,
     skills,
     uploads,
@@ -26,6 +27,7 @@ from app.api import (
 from app.core.config import BACKEND_DIR, settings
 from app.db import SessionLocal
 from app.models import Message, MessageStatus, Run, RunStatus
+from app.services.scheduler import TaskScheduler
 from app.services.seed import ensure_default_admin
 
 logging.basicConfig(level=logging.INFO)
@@ -86,8 +88,12 @@ async def lifespan(app: FastAPI):
         app.state.run_manager = RunManager()
         await _mark_stale_runs()
         await ensure_default_admin()
+        scheduler = TaskScheduler(app)
+        app.state.scheduler = scheduler
+        scheduler.start()
         log.info("Gantry backend ready (data dir: %s)", settings.data_dir)
         yield
+        await scheduler.stop()
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
@@ -107,6 +113,7 @@ app.include_router(settings_api.router, prefix="/api")
 app.include_router(uploads.router, prefix="/api")
 app.include_router(skills.router, prefix="/api")
 app.include_router(mcp_servers.router, prefix="/api")
+app.include_router(scheduled_tasks.router, prefix="/api")
 app.include_router(files.router, prefix="/api")
 
 

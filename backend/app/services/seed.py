@@ -21,6 +21,7 @@ async def ensure_default_admin() -> None:
         db.add(
             User(
                 username=settings.default_admin_username,
+                nickname="管理员",
                 password_hash=hash_password(settings.default_admin_password),
                 role=Role.ADMIN,
             )

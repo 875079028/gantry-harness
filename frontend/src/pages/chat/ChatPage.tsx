@@ -110,6 +110,7 @@ export default function ChatPage() {
     setDraftPermissionMode,
     send,
     stop,
+    checkBackendRun,
   } = useChat();
 
   const [input, setInput] = useState('');
@@ -130,6 +131,14 @@ export default function ChatPage() {
   useEffect(() => {
     void loadModels();
   }, [loadModels]);
+
+  // Scheduled tasks fire server-side: while this conversation sits idle,
+  // poll for a backend-triggered run so it streams in without a refresh.
+  useEffect(() => {
+    if (activeId === null) return;
+    const timer = window.setInterval(() => void checkBackendRun(), 15000);
+    return () => window.clearInterval(timer);
+  }, [activeId, checkBackendRun]);
 
   useEffect(() => {
     const el = scrollRef.current;
