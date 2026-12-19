@@ -9,6 +9,7 @@ import {
 import {
   Button,
   Card,
+  Flex,
   Form,
   Input,
   InputNumber,
@@ -23,6 +24,7 @@ import {
   Tabs,
   Tag,
   Tooltip,
+  Typography,
   message,
   notification,
 } from 'antd';
@@ -59,14 +61,16 @@ function TokenPresets({
   onPick: (v: number) => void;
 }) {
   return (
-    <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
-      <span style={{ color: '#9ca3af', fontSize: 12 }}>快速填写</span>
+    <Flex align="center" wrap gap={4} style={{ marginTop: 6 }}>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        快速填写
+      </Typography.Text>
       {presets.map((p) => (
         <Tag.CheckableTag key={p} checked={value === p} onChange={() => onPick(p)}>
           {formatTokens(p)}
         </Tag.CheckableTag>
       ))}
-    </div>
+    </Flex>
   );
 }
 
@@ -250,16 +254,16 @@ function ModelConfigTab() {
 
   return (
     <>
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
-        <span style={{ color: '#9ca3af', fontSize: 13 }}>
+      <Flex justify="space-between" style={{ marginBottom: 16 }}>
+        <Typography.Text type="secondary" style={{ fontSize: 13 }}>
           对话模型用于聊天；Embedding 模型用于后续知识库检索。API Key 加密存储。
-        </span>
+        </Typography.Text>
         {isAdmin && (
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
             添加模型
           </Button>
         )}
-      </div>
+      </Flex>
       <Table<ModelConfig>
         rowKey="id"
         loading={loading}
@@ -350,7 +354,7 @@ function ModelConfigTab() {
         styles={{ body: { maxHeight: 'calc(100vh - 260px)', overflowY: 'auto', paddingRight: 4 } }}
       >
         <Form form={form} layout="vertical" className="compact-form" style={{ marginTop: 12 }}>
-          <div style={{ display: 'flex', gap: 16 }}>
+          <Flex gap={16}>
             <Form.Item name="kind" label="类型" rules={[{ required: true }]} style={{ width: 160 }}>
               <Select
                 disabled={!!editing}
@@ -363,11 +367,11 @@ function ModelConfigTab() {
             <Form.Item name="name" label="显示名称" rules={[{ required: true, message: '请输入名称' }]} style={{ flex: 1 }}>
               <Input placeholder="如：DeepSeek-V3" />
             </Form.Item>
-          </div>
+          </Flex>
           <Form.Item name="base_url" label="Base URL" rules={[{ required: true, message: '请输入 Base URL' }]}>
             <Input placeholder="https://api.deepseek.com/v1" />
           </Form.Item>
-          <div style={{ display: 'flex', gap: 16 }}>
+          <Flex gap={16}>
             <Form.Item
               name="api_key"
               label="API Key"
@@ -382,10 +386,10 @@ function ModelConfigTab() {
             <Form.Item name="model_name" label="模型名" rules={[{ required: true, message: '请输入模型名' }]} style={{ flex: 1 }}>
               <Input placeholder="deepseek-chat / text-embedding-v3" />
             </Form.Item>
-          </div>
+          </Flex>
           {kind !== 'embedding' && (
             <>
-              <div style={{ display: 'flex', gap: 16 }}>
+              <Flex gap={16}>
                 <Form.Item
                   name="provider"
                   label="模型提供商"
@@ -420,7 +424,7 @@ function ModelConfigTab() {
                     ]}
                   />
                 </Form.Item>
-              </div>
+              </Flex>
               <Form.Item
                 name="input_modalities"
                 label="支持的输入类型"
@@ -434,7 +438,7 @@ function ModelConfigTab() {
                   ]}
                 />
               </Form.Item>
-              <div style={{ display: 'flex', gap: 16 }}>
+              <Flex gap={16}>
                 <Form.Item
                   name="max_input_tokens"
                   label="上下文窗口（Token 数）"
@@ -461,8 +465,8 @@ function ModelConfigTab() {
                     parser={(v) => Number((v ?? '').replace(/,/g, ''))}
                   />
                 </Form.Item>
-              </div>
-              <div style={{ display: 'flex', gap: 16, marginBottom: 14 }}>
+              </Flex>
+              <Flex gap={16} style={{ marginBottom: 14 }}>
                 <div style={{ flex: 1 }}>
                   <TokenPresets
                     presets={CONTEXT_PRESETS}
@@ -477,7 +481,7 @@ function ModelConfigTab() {
                     onPick={(v) => form.setFieldValue('max_output_tokens', v)}
                   />
                 </div>
-              </div>
+              </Flex>
             </>
           )}
           {kind === 'embedding' && (
@@ -527,7 +531,7 @@ function SystemTab() {
 
   return (
     <Card style={{ maxWidth: 560 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <Flex justify="space-between" align="center">
         <div>
           <div style={{ fontWeight: 500 }}>开放注册</div>
           <div style={{ color: '#9ca3af', fontSize: 12 }}>关闭后，登录页不再允许新用户注册</div>
@@ -537,7 +541,7 @@ function SystemTab() {
           loading={saving || settings === null}
           onChange={toggleRegistration}
         />
-      </div>
+      </Flex>
     </Card>
   );
 }
@@ -590,9 +594,9 @@ function SecurityTab() {
 
   return (
     <div style={{ maxWidth: 640 }}>
-      <div style={{ color: '#9ca3af', fontSize: 13, marginBottom: 16 }}>
+      <Typography.Text type="secondary" style={{ fontSize: 13, display: 'block', marginBottom: 16 }}>
         控制「每次询问」模式下哪些操作需要审批。上传目录与技能目录始终只读；会话中选择「允许所有权限」将跳过此处所有审批。
-      </div>
+      </Typography.Text>
       <Card title="命令执行审批" size="small" style={{ marginBottom: 16 }}>
         <Radio.Group
           value={settings.execute_policy}
@@ -609,7 +613,7 @@ function SecurityTab() {
               通配符匹配完整命令（如 rm *、git push*），按顺序首条命中生效；未命中的命令默认需要审批。
             </div>
             {settings.execute_rules.map((rule, idx) => (
-              <div key={idx} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <Flex key={idx} gap={8} style={{ marginBottom: 8 }}>
                 <Input
                   style={{ flex: 1, fontFamily: 'monospace' }}
                   placeholder="rm *"
@@ -632,7 +636,7 @@ function SecurityTab() {
                     patch({ execute_rules: settings.execute_rules.filter((_, i) => i !== idx) })
                   }
                 />
-              </div>
+              </Flex>
             ))}
             <Button
               size="small"
@@ -652,7 +656,7 @@ function SecurityTab() {
         )}
       </Card>
       <Card title="文件与记忆审批" size="small" style={{ marginBottom: 16 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Flex justify="space-between" align="center">
           <div>
             <div style={{ fontWeight: 500 }}>删除文件需要审批</div>
             <div style={{ color: '#9ca3af', fontSize: 12 }}>助手删除工作区文件前暂停等待批准</div>
@@ -661,15 +665,8 @@ function SecurityTab() {
             checked={settings.delete_approval}
             onChange={(v) => patch({ delete_approval: v })}
           />
-        </div>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginTop: 16,
-          }}
-        >
+        </Flex>
+        <Flex justify="space-between" align="center" style={{ marginTop: 16 }}>
           <div>
             <div style={{ fontWeight: 500 }}>写入长期记忆需要审批</div>
             <div style={{ color: '#9ca3af', fontSize: 12 }}>助手修改跨会话记忆（/memories/）前暂停等待批准</div>
@@ -678,15 +675,8 @@ function SecurityTab() {
             checked={settings.memory_write_approval}
             onChange={(v) => patch({ memory_write_approval: v })}
           />
-        </div>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginTop: 16,
-          }}
-        >
+        </Flex>
+        <Flex justify="space-between" align="center" style={{ marginTop: 16 }}>
           <div>
             <div style={{ fontWeight: 500 }}>定时任务变更需要审批</div>
             <div style={{ color: '#9ca3af', fontSize: 12 }}>助手创建、修改或删除定时任务前暂停等待批准</div>
@@ -695,7 +685,7 @@ function SecurityTab() {
             checked={settings.schedule_approval}
             onChange={(v) => patch({ schedule_approval: v })}
           />
-        </div>
+        </Flex>
       </Card>
       <Button type="primary" loading={saving} onClick={() => void save()}>
         保存安全设置

@@ -3,17 +3,15 @@ import {
   CheckCircleFilled,
   ClockCircleOutlined,
   CloseCircleFilled,
-  DownOutlined,
   LoadingOutlined,
   MinusCircleFilled,
   OrderedListOutlined,
   QuestionCircleOutlined,
-  RightOutlined,
   RobotOutlined,
   SafetyOutlined,
   ToolOutlined,
 } from '@ant-design/icons';
-import { Button, Input, Modal, Tag, message } from 'antd';
+import { Button, Collapse, Flex, Input, Modal, Tag, message } from 'antd';
 import { useState } from 'react';
 import type { Block, BlockStatus } from '../../api/types';
 import { useChat } from '../../stores/chat';
@@ -33,48 +31,64 @@ function StatusIcon({ status }: { status: BlockStatus }) {
 }
 
 function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
-  const [open, setOpen] = useState(live);
   return (
-    <div className="block-reasoning">
-      <div className="block-reasoning-header" onClick={() => setOpen(!open)}>
-        <BulbOutlined />
-        <span>深度思考{live ? '中…' : ''}</span>
-        {open ? <DownOutlined style={{ fontSize: 10 }} /> : <RightOutlined style={{ fontSize: 10 }} />}
-      </div>
-      {open && <div className="block-reasoning-text">{text || '…'}</div>}
-    </div>
+    <Collapse
+      ghost
+      size="small"
+      className="block-reasoning"
+      defaultActiveKey={live ? ['reasoning'] : []}
+      items={[
+        {
+          key: 'reasoning',
+          label: (
+            <span className="block-reasoning-label">
+              <BulbOutlined /> 深度思考{live ? '中…' : ''}
+            </span>
+          ),
+          children: <div className="block-reasoning-text">{text || '…'}</div>,
+        },
+      ]}
+    />
   );
 }
 
 function ToolBlock({ block }: { block: Extract<Block, { type: 'tool' }> }) {
-  const [open, setOpen] = useState(false);
   return (
-    <div className="block-tool">
-      <div className="block-tool-header" onClick={() => setOpen(!open)}>
-        <StatusIcon status={block.status} />
-        <ToolOutlined style={{ color: '#9ca3af' }} />
-        <span className="block-tool-name">{block.name}</span>
-        {block.kind !== 'tool' && <Tag>{block.kind}</Tag>}
-        <span className="block-tool-duration">
-          {block.status === 'running' ? '执行中…' : `${block.duration_ms ?? 0} ms`}
-        </span>
-        {open ? <DownOutlined style={{ fontSize: 10 }} /> : <RightOutlined style={{ fontSize: 10 }} />}
-      </div>
-      {open && (
-        <div className="block-tool-detail">
-          <div style={{ color: '#9ca3af' }}>参数</div>
-          <pre>{JSON.stringify(block.args, null, 2)}</pre>
-          {block.result !== undefined && (
-            <>
-              <div style={{ color: '#9ca3af', marginTop: 8 }}>
-                结果{block.result_truncated ? '（已截断）' : ''}
-              </div>
-              <pre>{block.result || '(空)'}</pre>
-            </>
-          )}
-        </div>
-      )}
-    </div>
+    <Collapse
+      ghost
+      size="small"
+      className="block-tool"
+      items={[
+        {
+          key: 'tool',
+          label: (
+            <Flex align="center" gap={8}>
+              <StatusIcon status={block.status} />
+              <ToolOutlined style={{ color: '#9ca3af' }} />
+              <span className="block-tool-name">{block.name}</span>
+              {block.kind !== 'tool' && <Tag>{block.kind}</Tag>}
+              <span className="block-tool-duration">
+                {block.status === 'running' ? '执行中…' : `${block.duration_ms ?? 0} ms`}
+              </span>
+            </Flex>
+          ),
+          children: (
+            <div className="block-tool-detail">
+              <div style={{ color: '#9ca3af' }}>参数</div>
+              <pre>{JSON.stringify(block.args, null, 2)}</pre>
+              {block.result !== undefined && (
+                <>
+                  <div style={{ color: '#9ca3af', marginTop: 8 }}>
+                    结果{block.result_truncated ? '（已截断）' : ''}
+                  </div>
+                  <pre>{block.result || '(空)'}</pre>
+                </>
+              )}
+            </div>
+          ),
+        },
+      ]}
+    />
   );
 }
 
@@ -162,7 +176,7 @@ function InterruptCard({ block }: { block: Extract<Block, { type: 'interrupt' }>
               <div style={{ fontSize: 13, color: '#6b7280' }}>你的回答：{block.answer}</div>
             )
           ) : (
-            <div style={{ display: 'flex', gap: 8 }}>
+            <Flex gap={8}>
               <Input.TextArea
                 value={answer}
                 onChange={(e) => setAnswer(e.target.value)}
@@ -177,7 +191,7 @@ function InterruptCard({ block }: { block: Extract<Block, { type: 'interrupt' }>
               >
                 回答
               </Button>
-            </div>
+            </Flex>
           )}
         </>
       ) : (
@@ -207,7 +221,7 @@ function InterruptCard({ block }: { block: Extract<Block, { type: 'interrupt' }>
             </div>
           ))}
           {!block.resolved && (
-            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+            <Flex gap={8} style={{ marginTop: 10 }}>
               <Button type="primary" loading={submitting} onClick={() => act('approve')}>
                 批准
               </Button>
@@ -223,7 +237,7 @@ function InterruptCard({ block }: { block: Extract<Block, { type: 'interrupt' }>
               >
                 修改参数
               </Button>
-            </div>
+            </Flex>
           )}
           <Modal
             title="修改工具参数"

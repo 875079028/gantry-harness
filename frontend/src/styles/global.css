@@ -153,18 +153,6 @@ body {
   justify-content: space-between;
 }
 
-.history-search-btn {
-  font-size: 13px;
-  color: #9ca3af;
-  cursor: pointer;
-  transition: color 0.15s;
-}
-
-.history-search-btn:hover,
-.history-search-btn.active {
-  color: #4f46e5;
-}
-
 .history-search {
   flex-shrink: 0;
   padding: 2px 12px 8px;
@@ -180,6 +168,27 @@ body {
   min-height: 0;
   overflow-y: auto;
   padding: 0 10px 12px;
+}
+
+/* 底部资源统计条：固定高度，历史列表（flex:1）自动让出空间。 */
+.sider-usage {
+  flex-shrink: 0;
+  padding: 6px 12px 8px;
+  border-top: 1px solid #f0f0f2;
+}
+
+/* 圆环中心两行文字：百分比 + 名称。 */
+.usage-ring-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.2;
+  font-size: 11px;
+}
+
+.usage-ring-label {
+  font-size: 9px;
+  color: #9ca3af;
 }
 
 .brand {
@@ -453,11 +462,6 @@ body {
   color: #6b7280;
 }
 
-.chat-empty h2 {
-  margin: 8px 0 0;
-  color: #111827;
-}
-
 .chat-input {
   /* Keep the composer aligned with the message column. */
   padding: 12px max(24px, calc((100% - 880px) / 2)) 18px;
@@ -488,42 +492,6 @@ body {
 
 .mode-select.ant-select-disabled {
   color: #d1d5db;
-}
-
-.att-pending {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-
-.att-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: #f5f6fa;
-  border: 1px solid #eef0f4;
-  border-radius: 8px;
-  padding: 4px 10px;
-  font-size: 12.5px;
-  color: #374151;
-  max-width: 260px;
-}
-
-.att-chip-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.att-chip-close {
-  color: #9ca3af;
-  cursor: pointer;
-  font-size: 10px;
-}
-
-.att-chip-close:hover {
-  color: #ef4444;
 }
 
 .msg-row {
@@ -560,16 +528,6 @@ body {
   gap: 12px;
 }
 
-.msg-avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
 .msg-body {
   flex: 1;
   min-width: 0;
@@ -592,11 +550,20 @@ body {
   padding-left: 12px;
 }
 
-.block-reasoning-header {
-  cursor: pointer;
+/* 紧凑化 ghost Collapse，保持原有思考块的轻量观感。 */
+.block-reasoning.ant-collapse.ant-collapse-ghost > .ant-collapse-item > .ant-collapse-header {
+  padding: 2px 0;
+  align-items: center;
   color: #9ca3af;
   font-size: 12.5px;
-  display: flex;
+}
+
+.block-reasoning.ant-collapse.ant-collapse-ghost > .ant-collapse-item > .ant-collapse-content > .ant-collapse-content-box {
+  padding: 0 0 4px;
+}
+
+.block-reasoning-label {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
   user-select: none;
@@ -607,7 +574,6 @@ body {
   font-size: 13px;
   line-height: 1.7;
   white-space: pre-wrap;
-  margin-top: 6px;
   max-height: 260px;
   overflow-y: auto;
 }
@@ -620,14 +586,15 @@ body {
   overflow: hidden;
 }
 
-.block-tool-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.block-tool.ant-collapse.ant-collapse-ghost > .ant-collapse-item > .ant-collapse-header {
   padding: 8px 12px;
-  cursor: pointer;
+  align-items: center;
   font-size: 13px;
   color: #374151;
+}
+
+.block-tool.ant-collapse.ant-collapse-ghost > .ant-collapse-item > .ant-collapse-content > .ant-collapse-content-box {
+  padding: 0 12px 10px;
 }
 
 .block-tool-name {
@@ -642,7 +609,6 @@ body {
 }
 
 .block-tool-detail {
-  padding: 0 12px 10px;
   font-size: 12px;
 }
 

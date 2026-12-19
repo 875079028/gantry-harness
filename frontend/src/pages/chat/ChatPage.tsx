@@ -1,5 +1,4 @@
 import {
-  CloseOutlined,
   FileImageOutlined,
   FileTextOutlined,
   FolderOpenOutlined,
@@ -8,8 +7,8 @@ import {
   PaperClipOutlined,
   UnlockOutlined,
 } from '@ant-design/icons';
-import { Sender } from '@ant-design/x';
-import { Button, Drawer, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
+import { Sender, Welcome } from '@ant-design/x';
+import { Avatar, Button, Drawer, Flex, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import BlocksRenderer from '../../components/chat/BlocksRenderer';
 import FilePanel from '../../components/chat/FilePanel';
@@ -46,17 +45,31 @@ function FileChip({
   onRemove?: () => void;
 }) {
   return (
-    <span className="att-chip">
-      {file.kind === 'image' ? (
-        <FileImageOutlined style={{ color: '#4f46e5' }} />
-      ) : (
-        <FileTextOutlined style={{ color: '#0891b2' }} />
-      )}
-      <span className="att-chip-name">{file.name}</span>
-      {onRemove && (
-        <CloseOutlined className="att-chip-close" onClick={onRemove} />
-      )}
-    </span>
+    <Tag
+      icon={
+        file.kind === 'image' ? (
+          <FileImageOutlined style={{ color: '#4f46e5' }} />
+        ) : (
+          <FileTextOutlined style={{ color: '#0891b2' }} />
+        )
+      }
+      closable={!!onRemove}
+      onClose={onRemove}
+      style={{ marginInlineEnd: 0 }}
+    >
+      <span
+        style={{
+          display: 'inline-block',
+          maxWidth: 220,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+          verticalAlign: 'bottom',
+        }}
+      >
+        {file.name}
+      </span>
+    </Tag>
   );
 }
 
@@ -64,9 +77,7 @@ function AssistantMessage({ msg, live }: { msg: Message; live: boolean }) {
   const blocks = msg.blocks_json ?? [];
   return (
     <div className="msg-row msg-assistant">
-      <div className="msg-avatar">
-        <img src={logo} alt="Gantry" style={{ width: '100%', height: '100%', borderRadius: 'inherit', objectFit: 'cover' }} />
-      </div>
+      <Avatar src={logo} shape="square" size={32} style={{ flexShrink: 0 }} />
       <div className="msg-body">
         <BlocksRenderer blocks={blocks} live={live && msg.status === 'running'} />
         {msg.status === 'running' && blocks.length === 0 && (
@@ -212,7 +223,7 @@ export default function ChatPage() {
       <div className="chat-main">
         <div className="chat-header">
           <span className="chat-header-title">{active?.title ?? '新对话'}</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Flex align="center" gap={10}>
             {runStatus === 'running' && <Tag color="processing">回答中</Tag>}
             {runStatus === 'waiting_user' && <Tag color="warning">等待你的回复</Tag>}
             {narrow && (
@@ -238,7 +249,7 @@ export default function ChatPage() {
                 notFoundContent="请先在设置中添加模型"
               />
             </Tooltip>
-          </div>
+          </Flex>
         </div>
 
         <div className="chat-messages" ref={scrollRef}>
@@ -248,11 +259,12 @@ export default function ChatPage() {
             </div>
           ) : !activeId || messages.length === 0 ? (
             <div className="chat-empty">
-              <div className="msg-avatar" style={{ width: 52, height: 52 }}>
-                <img src={logo} alt="Gantry" style={{ width: '100%', height: '100%', borderRadius: 'inherit', objectFit: 'cover' }} />
-              </div>
-              <h2>有什么可以帮你？</h2>
-              <span>支持任务规划 · 工具调用 · 长期记忆 · 人工审批</span>
+              <Welcome
+                variant="borderless"
+                icon={<Avatar src={logo} shape="square" size={52} />}
+                title="有什么可以帮你？"
+                description="支持任务规划 · 工具调用 · 长期记忆 · 人工审批"
+              />
               {models.length === 0 && (
                 <Tag color="warning" style={{ marginTop: 12 }}>
                   尚未配置对话模型，请先到「设置」页添加
@@ -286,7 +298,7 @@ export default function ChatPage() {
 
         <div className="chat-input">
           {(attachments.length > 0 || uploadingCount > 0) && (
-            <div className="att-pending">
+            <Flex wrap gap={6} style={{ marginBottom: 8 }}>
               {attachments.map((f, i) => (
                 <FileChip
                   key={f.id}
@@ -295,11 +307,11 @@ export default function ChatPage() {
                 />
               ))}
               {uploadingCount > 0 && (
-                <span className="att-chip">
-                  <LoadingOutlined spin /> 上传中…
-                </span>
+                <Tag icon={<LoadingOutlined spin />} style={{ marginInlineEnd: 0 }}>
+                  上传中…
+                </Tag>
               )}
-            </div>
+            </Flex>
           )}
           <Sender
             value={input}
@@ -318,7 +330,7 @@ export default function ChatPage() {
                 : '输入消息，Enter 发送，Shift+Enter 换行，可粘贴文件'
             }
             prefix={
-              <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              <Flex align="center" gap={2}>
                 <Upload
                   accept={supportsImage ? `${IMAGE_ACCEPT},${DOC_ACCEPT}` : DOC_ACCEPT}
                   multiple
@@ -381,7 +393,7 @@ export default function ChatPage() {
                     ]}
                   />
                 </Tooltip>
-              </div>
+              </Flex>
             }
           />
         </div>

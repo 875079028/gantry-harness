@@ -13,21 +13,25 @@ import {
 } from '@ant-design/icons';
 import {
   Avatar,
+  Button,
   Dropdown,
+  Flex,
   Form,
   Input,
   Layout,
   Menu,
   Modal,
   Popconfirm,
+  Progress,
   Spin,
   Tag,
+  Tooltip,
   message,
 } from 'antd';
 import { useEffect, useRef, useState, type UIEvent } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
-import type { User } from '../api/types';
+import type { UsageStats, User } from '../api/types';
 import { useAuth } from '../stores/auth';
 import { useChat } from '../stores/chat';
 import logo from '../../logo.png';
@@ -40,6 +44,16 @@ const MENU_ITEMS = [
   { key: '/knowledge', icon: <BookOutlined />, label: '知识库' },
   { key: '/settings', icon: <SettingOutlined />, label: '设置' },
 ];
+
+const formatBytes = (bytes: number) => {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${bytes} B`;
+};
+
+// 高于阈值时圆环变红提醒。
+const usageColor = (percent: number, base: string) => (percent >= 90 ? '#ef4444' : base);
 
 export default function AppLayout() {
   const navigate = useNavigate();
@@ -62,11 +76,28 @@ export default function AppLayout() {
   const [pwdForm] = Form.useForm();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
+  const [usage, setUsage] = useState<UsageStats | null>(null);
   const searchTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     void loadConversations();
   }, [loadConversations]);
+
+  useEffect(() => {
+    let alive = true;
+    const fetchUsage = () =>
+      void api<UsageStats>('/files/usage')
+        .then((data) => {
+          if (alive) setUsage(data);
+        })
+        .catch(() => {});
+    fetchUsage();
+    const timer = window.setInterval(fetchUsage, 30000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => () => window.clearTimeout(searchTimer.current), []);
 
@@ -158,9 +189,12 @@ export default function AppLayout() {
         <div className="history-section">
           <div className="history-title">
             <span>历史对话</span>
-            <SearchOutlined
-              className={`history-search-btn${searchOpen ? ' active' : ''}`}
+            <Button
+              type="text"
+              size="small"
+              icon={<SearchOutlined />}
               onClick={toggleSearch}
+              style={searchOpen ? { color: '#4f46e5' } : undefined}
             />
           </div>
           {searchOpen && (
@@ -218,6 +252,42 @@ export default function AppLayout() {
             )}
           </div>
         </div>
+        {usage && (
+          <Flex className="sider-usage" justify="space-evenly" align="center">
+            <Tooltip
+              title={`内存已用 ${formatBytes(usage.memory.used)} / ${formatBytes(usage.memory.total)}`}
+            >
+              <Progress
+                type="circle"
+                size={46}
+                percent={Math.round(usage.memory.percent)}
+                strokeColor={usageColor(usage.memory.percent, '#4f46e5')}
+                format={(p) => (
+                  <span className="usage-ring-text">
+                    <span>{p}%</span>
+                    <span className="usage-ring-label">内存</span>
+                  </span>
+                )}
+              />
+            </Tooltip>
+            <Tooltip
+              title={`工作空间已用 ${formatBytes(usage.disk.used)} / 磁盘总容量 ${formatBytes(usage.disk.total)}`}
+            >
+              <Progress
+                type="circle"
+                size={46}
+                percent={Number(usage.disk.percent.toFixed(1))}
+                strokeColor={usageColor(usage.disk.percent, '#10b981')}
+                format={(p) => (
+                  <span className="usage-ring-text">
+                    <span>{p}%</span>
+                    <span className="usage-ring-label">磁盘</span>
+                  </span>
+                )}
+              />
+            </Tooltip>
+          </Flex>
+        )}
       </Layout.Sider>
       <Layout>
         <Layout.Header className="app-header">
@@ -243,11 +313,11 @@ export default function AppLayout() {
             }}
             placement="bottomRight"
           >
-            <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Flex align="center" gap={10} style={{ cursor: 'pointer' }}>
               <Avatar style={{ background: '#4f46e5' }} icon={<UserOutlined />} />
               <span style={{ fontWeight: 500 }}>{user?.nickname || user?.username}</span>
               {user?.role === 'admin' && <Tag color="purple">管理员</Tag>}
-            </div>
+            </Flex>
           </Dropdown>
         </Layout.Header>
         <Layout.Content className="app-content">

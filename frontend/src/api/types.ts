@@ -262,3 +262,8 @@ export type SSEEvent =
   | { type: 'run_error'; payload: { message: string } };
 
 export type SSEEnvelope = SSEEvent & { run_id: number; seq: number; ts: number };
+
+export interface UsageStats {
+  memory: { total: number; used: number; percent: number };
+  disk: { total: number; used: number; percent: number };
+}

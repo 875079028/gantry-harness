@@ -10,6 +10,7 @@ import {
   Card,
   Col,
   Empty,
+  Flex,
   Form,
   Input,
   Modal,
@@ -19,6 +20,7 @@ import {
   Switch,
   Tag,
   Tooltip,
+  Typography,
   message,
   notification,
 } from 'antd';
@@ -215,41 +217,41 @@ export default function McpPage() {
 
   return (
     <div>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: 16,
-        }}
-      >
+      <Flex justify="space-between" align="center" style={{ marginBottom: 16 }}>
         <div>
-          <h3 style={{ margin: 0 }}>已安装 MCP</h3>
-          <span style={{ color: '#9ca3af', fontSize: 13 }}>
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            已安装 MCP
+          </Typography.Title>
+          <Typography.Text type="secondary" style={{ fontSize: 13 }}>
             启用的 MCP 服务工具会注入所有对话；连接失败不影响正常聊天
-          </span>
+          </Typography.Text>
         </div>
         {isAdmin && (
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
             添加 MCP
           </Button>
         )}
-      </div>
+      </Flex>
 
       {servers.length === 0 && !loading ? (
         <Card>
-          <Empty description={<span style={{ color: '#9ca3af' }}>暂无 MCP 服务</span>} />
+          <Empty
+            image={<ApiOutlined style={{ fontSize: 48, color: '#c7d2fe' }} />}
+            description={
+              <Typography.Text type="secondary">暂无 MCP 服务</Typography.Text>
+            }
+          />
         </Card>
       ) : (
         <Row gutter={[16, 16]}>
           {servers.map((server) => (
             <Col key={server.id} xs={24} sm={12} lg={8} xl={6}>
               <Card loading={loading} style={{ height: '100%' }} styles={{ body: { padding: 16 } }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Flex align="center" gap={8}>
                   <ApiOutlined style={{ color: '#4f46e5', fontSize: 16 }} />
                   <span style={{ fontWeight: 600 }}>{server.name}</span>
                   <Tag color={TRANSPORT_COLOR[server.transport]}>{server.transport}</Tag>
-                </div>
+                </Flex>
                 <Tooltip title={summary(server)}>
                   <p
                     style={{
@@ -266,13 +268,14 @@ export default function McpPage() {
                     {summary(server) || '（无地址）'}
                   </p>
                 </Tooltip>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Flex justify="space-between" align="center">
                   {!server.enabled ? <Tag>已禁用</Tag> : <span />}
                   {isAdmin && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Flex align="center" gap={6}>
                       <Tooltip title="连接测试">
                         <Button
                           size="small"
+                          type="text"
                           icon={<ExperimentOutlined />}
                           loading={testingId === server.id}
                           onClick={() => void runTest(server)}
@@ -283,13 +286,13 @@ export default function McpPage() {
                         checked={server.enabled}
                         onChange={(checked) => void toggle(server, checked)}
                       />
-                      <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(server)} />
+                      <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(server)} />
                       <Popconfirm title="删除该 MCP 服务？" onConfirm={() => void remove(server)}>
-                        <Button size="small" danger icon={<DeleteOutlined />} />
+                        <Button size="small" type="text" danger icon={<DeleteOutlined />} />
                       </Popconfirm>
-                    </div>
+                    </Flex>
                   )}
-                </div>
+                </Flex>
               </Card>
             </Col>
           ))}

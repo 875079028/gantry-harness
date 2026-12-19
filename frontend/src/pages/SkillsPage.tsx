@@ -9,11 +9,13 @@ import {
   Card,
   Col,
   Empty,
+  Flex,
   Popconfirm,
   Row,
   Switch,
   Tag,
   Tooltip,
+  Typography,
   Upload,
   message,
 } from 'antd';
@@ -79,19 +81,14 @@ export default function SkillsPage() {
 
   return (
     <div>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: 16,
-        }}
-      >
+      <Flex justify="space-between" align="center" style={{ marginBottom: 16 }}>
         <div>
-          <h3 style={{ margin: 0 }}>已安装 Skill</h3>
-          <span style={{ color: '#9ca3af', fontSize: 13 }}>
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            已安装 Skill
+          </Typography.Title>
+          <Typography.Text type="secondary" style={{ fontSize: 13 }}>
             上传 zip 安装（须包含 SKILL.md），同名自动替换；启用的 Skill 会注入所有对话
-          </span>
+          </Typography.Text>
         </div>
         {isAdmin && (
           <Upload
@@ -107,16 +104,16 @@ export default function SkillsPage() {
             </Button>
           </Upload>
         )}
-      </div>
+      </Flex>
 
       {skills.length === 0 && !loading ? (
         <Card>
           <Empty
             image={<InboxOutlined style={{ fontSize: 48, color: '#c7d2fe' }} />}
             description={
-              <span style={{ color: '#9ca3af' }}>
+              <Typography.Text type="secondary">
                 暂无 Skill，上传一个包含 SKILL.md 的 zip 试试
-              </span>
+              </Typography.Text>
             }
           />
         </Card>
@@ -129,13 +126,13 @@ export default function SkillsPage() {
                 style={{ height: '100%' }}
                 styles={{ body: { padding: 16 } }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Flex align="center" gap={8}>
                   <ThunderboltOutlined style={{ color: '#4f46e5', fontSize: 16 }} />
                   <span style={{ fontWeight: 600, fontFamily: 'monospace' }}>
                     {skill.name}
                   </span>
                   {!skill.enabled && <Tag>已禁用</Tag>}
-                </div>
+                </Flex>
                 <p
                   style={{
                     color: '#6b7280',
@@ -150,18 +147,12 @@ export default function SkillsPage() {
                 >
                   {skill.description || '（无描述）'}
                 </p>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                  }}
-                >
+                <Flex justify="space-between" align="center">
                   <span style={{ color: '#c0c4cc', fontSize: 12 }}>
                     {dayjs(skill.updated_at).format('MM-DD HH:mm')}
                   </span>
                   {isAdmin && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Flex align="center" gap={8}>
                       <Tooltip title={skill.enabled ? '禁用' : '启用'}>
                         <Switch
                           size="small"
@@ -174,11 +165,11 @@ export default function SkillsPage() {
                         description="目录文件将一并删除"
                         onConfirm={() => void remove(skill)}
                       >
-                        <Button size="small" danger icon={<DeleteOutlined />} />
+                        <Button size="small" type="text" danger icon={<DeleteOutlined />} />
                       </Popconfirm>
-                    </div>
+                    </Flex>
                   )}
-                </div>
+                </Flex>
               </Card>
             </Col>
           ))}

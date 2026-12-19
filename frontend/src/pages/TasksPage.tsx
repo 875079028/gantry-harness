@@ -11,6 +11,7 @@ import {
   Card,
   Col,
   Empty,
+  Flex,
   Form,
   Input,
   Modal,
@@ -18,6 +19,7 @@ import {
   Row,
   Tag,
   Tooltip,
+  Typography,
   message,
 } from 'antd';
 import dayjs from 'dayjs';
@@ -120,10 +122,12 @@ export default function TasksPage() {
   return (
     <div>
       <div style={{ marginBottom: 16 }}>
-        <h3 style={{ margin: 0 }}>定时任务</h3>
-        <span style={{ color: '#9ca3af', fontSize: 13 }}>
+        <Typography.Title level={4} style={{ margin: 0 }}>
+          定时任务
+        </Typography.Title>
+        <Typography.Text type="secondary" style={{ fontSize: 13 }}>
           在对话中告诉助手「每天早上 9 点…」即可创建；到点自动在对应会话执行，聊天记录即执行记录
-        </span>
+        </Typography.Text>
       </div>
 
       {tasks.length === 0 && !loading ? (
@@ -131,9 +135,9 @@ export default function TasksPage() {
           <Empty
             image={<ClockCircleOutlined style={{ fontSize: 48, color: '#c7d2fe' }} />}
             description={
-              <span style={{ color: '#9ca3af' }}>
+              <Typography.Text type="secondary">
                 暂无定时任务，去对话中让助手创建一个试试
-              </span>
+              </Typography.Text>
             }
           />
         </Card>
@@ -144,12 +148,12 @@ export default function TasksPage() {
             return (
               <Col key={task.id} xs={24} sm={12} lg={8} xl={6}>
                 <Card loading={loading} style={{ height: '100%' }} styles={{ body: { padding: 16 } }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Flex align="center" gap={8}>
                     <ClockCircleOutlined style={{ color: '#4f46e5', fontSize: 16 }} />
                     <span style={{ fontWeight: 600 }}>{task.name}</span>
                     {!task.enabled && <Tag>已暂停</Tag>}
                     {task.run_once && <Tag color="blue">一次性</Tag>}
-                  </div>
+                  </Flex>
                   <div style={{ margin: '10px 0 2px', fontSize: 13 }}>
                     <span style={{ fontWeight: 500 }}>{task.schedule_text || task.cron}</span>
                     {task.schedule_text && (
@@ -180,7 +184,7 @@ export default function TasksPage() {
                   >
                     {task.prompt}
                   </p>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Flex justify="space-between" align="center">
                     <span style={{ color: '#c0c4cc', fontSize: 12 }}>
                       {task.last_run_at ? (
                         <>
@@ -195,7 +199,7 @@ export default function TasksPage() {
                         '尚未执行'
                       )}
                     </span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <Flex align="center" gap={4}>
                       <Tooltip title={task.enabled ? '暂停' : '恢复'}>
                         <Button
                           size="small"
@@ -222,8 +226,8 @@ export default function TasksPage() {
                       >
                         <Button size="small" type="text" danger icon={<DeleteOutlined />} />
                       </Popconfirm>
-                    </div>
-                  </div>
+                    </Flex>
+                  </Flex>
                 </Card>
               </Col>
             );
