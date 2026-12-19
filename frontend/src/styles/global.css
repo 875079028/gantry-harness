@@ -698,6 +698,7 @@ body {
   background: #fffbeb;
   border-radius: 10px;
   padding: 12px 14px;
+  overflow-wrap: anywhere;
 }
 
 .block-interrupt.resolved {
