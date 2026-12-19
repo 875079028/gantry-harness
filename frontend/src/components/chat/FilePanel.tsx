@@ -81,10 +81,6 @@ export default function FilePanel() {
   // Roots start expanded so the file list is visible without extra clicks.
   const [expandedKeys, setExpandedKeys] = useState<Key[]>(ROOT_KEYS);
 
-  useEffect(() => {
-    setExpandedKeys(ROOT_KEYS);
-  }, [treeKey]);
-
   const initRoots = useCallback(async () => {
     const roots: FileNode[] = ROOTS.map((r) => ({
       key: `${r.root}:`,
@@ -107,6 +103,8 @@ export default function FilePanel() {
     });
     setEmpty(results.every((entries) => entries.length === 0));
     setTreeData(roots);
+    // Re-apply after data arrives: rc-tree drops unknown keys on first sync.
+    setExpandedKeys([...ROOT_KEYS]);
   }, []);
 
   useEffect(() => {
@@ -239,6 +237,7 @@ export default function FilePanel() {
             key={treeKey}
             treeData={treeData}
             expandedKeys={expandedKeys}
+            autoExpandParent={false}
             onExpand={(keys) => setExpandedKeys(keys)}
             loadData={onLoadData}
             titleRender={titleRender}
