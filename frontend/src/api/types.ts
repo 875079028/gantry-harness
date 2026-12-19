@@ -235,7 +235,7 @@ export type SSEEvent =
     }
   | {
       type: 'interrupt_resolved';
-      payload: { interrupt_id: string; decision: string };
+      payload: { interrupt_id: string; decision: string; answer?: string | null };
     }
   | { type: 'run_done'; payload: { usage: Message['usage_json'] } }
   | { type: 'run_stopped'; payload: Record<string, never> }

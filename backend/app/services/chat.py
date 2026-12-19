@@ -335,7 +335,12 @@ async def resume_run(
     handle.status = RunStatus.RUNNING
     handle.publish(
         "interrupt_resolved",
-        {"interrupt_id": body.interrupt_id, "decision": body.decision},
+        {
+            "interrupt_id": body.interrupt_id,
+            "decision": body.decision,
+            # Carried so buffer replay can rebuild the resolved card's answer.
+            "answer": body.answer,
+        },
     )
     async with SessionLocal() as db2:
         await db2.execute(

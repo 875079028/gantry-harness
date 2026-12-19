@@ -115,18 +115,22 @@ function applyEvent(
       upsertText(ev.payload.block_id, 'text', ev.payload.text);
       break;
     case 'tool_call_start':
-      patchBlocks((blocks) => [
-        ...blocks,
-        {
-          id: ev.payload.block_id,
-          type: 'tool',
-          tool_call_id: ev.payload.tool_call_id,
-          name: ev.payload.name,
-          kind: ev.payload.kind,
-          args: ev.payload.args,
-          status: 'running',
-        },
-      ]);
+      patchBlocks((blocks) => {
+        // Resume re-execution / buffer replay reuses the same card: skip.
+        if (blocks.some((b) => b.id === ev.payload.block_id)) return blocks;
+        return [
+          ...blocks,
+          {
+            id: ev.payload.block_id,
+            type: 'tool',
+            tool_call_id: ev.payload.tool_call_id,
+            name: ev.payload.name,
+            kind: ev.payload.kind,
+            args: ev.payload.args,
+            status: 'running',
+          },
+        ];
+      });
       break;
     case 'tool_call_end':
       patchBlock(ev.payload.block_id, {
@@ -147,29 +151,34 @@ function applyEvent(
       });
       break;
     case 'subagent_start':
-      patchBlocks((blocks) => [
-        ...blocks,
-        {
-          id: ev.payload.block_id,
-          type: 'subagent',
-          tool_call_id: ev.payload.block_id,
-          name: ev.payload.name,
-          description: ev.payload.description,
-          status: 'running',
-        },
-      ]);
+      patchBlocks((blocks) => {
+        if (blocks.some((b) => b.id === ev.payload.block_id)) return blocks;
+        return [
+          ...blocks,
+          {
+            id: ev.payload.block_id,
+            type: 'subagent',
+            tool_call_id: ev.payload.block_id,
+            name: ev.payload.name,
+            description: ev.payload.description,
+            status: 'running',
+          },
+        ];
+      });
       break;
     case 'interrupt': {
-      // Stream replay (resume / reattach) re-delivers old interrupts: dedupe by id.
-      const blockId = `intr-${ev.payload.interrupt_id}`;
+      // Stream replay (resume / reattach) re-delivers old interrupts: dedupe by
+      // interrupt_id (DB-persisted blocks carry backend ids, not `intr-` ids).
       const last = [...get().messages].reverse().find((m) => m.role === 'assistant');
-      const exists = (last?.blocks_json ?? []).some((b) => b.id === blockId);
+      const exists = (last?.blocks_json ?? []).some(
+        (b) => b.type === 'interrupt' && b.interrupt_id === ev.payload.interrupt_id,
+      );
       if (!exists) {
         set(() => ({ runStatus: 'waiting_user' }));
         patchBlocks((blocks) => [
           ...blocks,
           {
-            id: blockId,
+            id: `intr-${ev.payload.interrupt_id}`,
             type: 'interrupt',
             ...ev.payload,
             resolved: false,
@@ -178,15 +187,30 @@ function applyEvent(
       }
       break;
     }
-    case 'interrupt_resolved':
+    case 'interrupt_resolved': {
       patchBlocks((blocks) =>
         blocks.map((b) =>
           b.type === 'interrupt' && b.interrupt_id === ev.payload.interrupt_id
-            ? { ...b, resolved: true, decision: ev.payload.decision }
+            ? {
+                ...b,
+                resolved: true,
+                decision: ev.payload.decision,
+                ...(ev.payload.answer ? { answer: ev.payload.answer } : {}),
+              }
             : b,
         ),
       );
+      // Replayed old interrupts may have flipped status back to waiting_user;
+      // once nothing is pending the run is streaming again.
+      const lastMsg = [...get().messages].reverse().find((m) => m.role === 'assistant');
+      const pending = (lastMsg?.blocks_json ?? []).some(
+        (b) => b.type === 'interrupt' && !b.resolved,
+      );
+      if (!pending && get().runStatus === 'waiting_user') {
+        set(() => ({ runStatus: 'running' }));
+      }
       break;
+    }
     case 'run_done':
       set(() => ({ runStatus: 'idle' }));
       patchAssistant((m) => ({ ...m, status: 'done', usage_json: ev.payload.usage }));
@@ -238,6 +262,19 @@ export const useChat = create<ChatState>((set, get) => {
     closeCurrentStream();
     controller = new AbortController();
     streamConvId = convId;
+    // Every subscribe replays the run's FULL event buffer (from run_started).
+    // Reset the assistant message so replay rebuilds it from scratch instead
+    // of stacking duplicate cards/text onto DB-loaded or streamed blocks.
+    set((s) => {
+      const messages = [...s.messages];
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role === 'assistant') {
+          messages[i] = { ...messages[i], content: '', blocks_json: [] };
+          break;
+        }
+      }
+      return { messages };
+    });
     openStream({
       url,
       method,
