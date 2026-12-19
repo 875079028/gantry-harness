@@ -15,11 +15,19 @@ MAX_TASKS_PER_USER = 20
 
 
 @tool
-def ask_user(question: str) -> str:
+def ask_user(questions: list[str]) -> str:
     """当缺少关键信息、需要用户在多个方案中做选择、或需要用户确认时，
-    调用此工具向用户提问。工具返回值就是用户的回答。
+    调用此工具向用户提问。questions 是问题列表，每个元素为一个独立完整的问题，
+    前端会为每个问题单独显示输入框；只有一个问题时也传长度为 1 的列表。
+    工具返回值是用户的回答（多个问题时按题号编号对应）。
     不要用它询问可以自行合理推断的细节。"""
-    return interrupt({"kind": "user_input", "prompt": question})
+    items = [q.strip() for q in questions if q and q.strip()] or ["请补充必要信息"]
+    prompt = (
+        "\n".join(f"{i + 1}. {q}" for i, q in enumerate(items))
+        if len(items) > 1
+        else items[0]
+    )
+    return interrupt({"kind": "user_input", "prompt": prompt, "questions": items})
 
 
 def _local_time(dt) -> str:

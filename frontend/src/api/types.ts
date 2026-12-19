@@ -105,6 +105,7 @@ export type Block =
       interrupt_id: string;
       kind: 'user_input' | 'tool_approval';
       prompt?: string;
+      questions?: string[];
       requests?: ApprovalRequest[];
       resolved: boolean;
       decision?: string | null;
@@ -250,6 +251,7 @@ export type SSEEvent =
         interrupt_id: string;
         kind: 'user_input' | 'tool_approval';
         prompt?: string;
+        questions?: string[];
         requests?: ApprovalRequest[];
       };
     }

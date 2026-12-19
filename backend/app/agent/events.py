@@ -267,6 +267,7 @@ class EventTranslator:
                 "interrupt_id": interrupt_id,
                 "kind": "user_input",
                 "prompt": value.get("prompt", ""),
+                "questions": value.get("questions") or [],
             }
         else:
             per_call = False

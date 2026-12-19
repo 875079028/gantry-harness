@@ -119,7 +119,14 @@ function PlanBlock({ block }: { block: Extract<Block, { type: 'plan' }> }) {
 
 function InterruptCard({ block }: { block: Extract<Block, { type: 'interrupt' }> }) {
   const resumeInterrupt = useChat((s) => s.resumeInterrupt);
-  const [answer, setAnswer] = useState('');
+  // Structured questions (one input each); old blocks fall back to the prompt text.
+  const questions =
+    block.kind === 'user_input'
+      ? block.questions?.length
+        ? block.questions
+        : [block.prompt ?? '']
+      : [];
+  const [answers, setAnswers] = useState<string[]>(() => questions.map(() => ''));
   const [editOpen, setEditOpen] = useState(false);
   const [editJson, setEditJson] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -168,30 +175,63 @@ function InterruptCard({ block }: { block: Extract<Block, { type: 'interrupt' }>
 
       {block.kind === 'user_input' ? (
         <>
-          <div style={{ fontSize: 13.5, marginBottom: 10, whiteSpace: 'pre-wrap' }}>
-            {block.prompt}
-          </div>
           {block.resolved ? (
-            block.answer && (
-              <div style={{ fontSize: 13, color: '#6b7280' }}>你的回答：{block.answer}</div>
-            )
+            <>
+              {questions.map((q, i) => (
+                <div
+                  key={i}
+                  style={{ fontSize: 13.5, marginBottom: 4, whiteSpace: 'pre-wrap' }}
+                >
+                  {questions.length > 1 ? `${i + 1}. ${q}` : q}
+                </div>
+              ))}
+              {block.answer && (
+                <div
+                  style={{ fontSize: 13, color: '#6b7280', whiteSpace: 'pre-wrap', marginTop: 6 }}
+                >
+                  你的回答：{block.answer}
+                </div>
+              )}
+            </>
           ) : (
-            <Flex gap={8}>
-              <Input.TextArea
-                value={answer}
-                onChange={(e) => setAnswer(e.target.value)}
-                placeholder="输入你的回答…"
-                autoSize={{ minRows: 1, maxRows: 4 }}
-              />
-              <Button
-                type="primary"
-                loading={submitting}
-                disabled={!answer.trim()}
-                onClick={() => act('answer', { answer: answer.trim() })}
-              >
-                回答
-              </Button>
-            </Flex>
+            <>
+              {questions.map((q, i) => (
+                <div key={i} style={{ marginBottom: 10 }}>
+                  <div style={{ fontSize: 13.5, marginBottom: 6, whiteSpace: 'pre-wrap' }}>
+                    {questions.length > 1 ? `${i + 1}. ${q}` : q}
+                  </div>
+                  <Input.TextArea
+                    value={answers[i] ?? ''}
+                    onChange={(e) =>
+                      setAnswers((prev) =>
+                        questions.map((_, j) => (j === i ? e.target.value : (prev[j] ?? ''))),
+                      )
+                    }
+                    placeholder="输入你的回答…"
+                    autoSize={{ minRows: 1, maxRows: 4 }}
+                  />
+                </div>
+              ))}
+              <Flex justify="flex-end">
+                <Button
+                  type="primary"
+                  loading={submitting}
+                  disabled={questions.some((_, i) => !(answers[i] ?? '').trim())}
+                  onClick={() => {
+                    const trimmed = questions.map((_, i) => (answers[i] ?? '').trim());
+                    // Single answer goes verbatim; multiple answers are numbered
+                    // to match the question order the model sees.
+                    const combined =
+                      trimmed.length === 1
+                        ? trimmed[0]
+                        : trimmed.map((a, i) => `${i + 1}. ${a}`).join('\n');
+                    void act('answer', { answer: combined });
+                  }}
+                >
+                  回答
+                </Button>
+              </Flex>
+            </>
           )}
         </>
       ) : (
