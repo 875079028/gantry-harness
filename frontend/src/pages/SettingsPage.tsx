@@ -30,12 +30,45 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type {
   ModelConfig,
+  ModelProvider,
   ModelTestResult,
   SecuritySettings,
   SystemSettings,
 } from '../api/types';
 import { useAuth } from '../stores/auth';
 import { useChat } from '../stores/chat';
+
+const DEFAULT_MAX_INPUT = 1_000_000;
+const DEFAULT_MAX_OUTPUT = 128_000;
+const CONTEXT_PRESETS = [8_000, 32_000, 64_000, 128_000, 200_000, 1_000_000];
+const OUTPUT_PRESETS = [4_000, 8_000, 16_000, 32_000, 64_000, 128_000];
+
+function formatTokens(v: number): string {
+  if (v >= 1_000_000) return `${parseFloat((v / 1_000_000).toFixed(2))}M`;
+  if (v >= 1_000) return `${parseFloat((v / 1_000).toFixed(1))}K`;
+  return String(v);
+}
+
+function TokenPresets({
+  presets,
+  value,
+  onPick,
+}: {
+  presets: number[];
+  value?: number;
+  onPick: (v: number) => void;
+}) {
+  return (
+    <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+      <span style={{ color: '#9ca3af', fontSize: 12 }}>快速填写</span>
+      {presets.map((p) => (
+        <Tag.CheckableTag key={p} checked={value === p} onChange={() => onPick(p)}>
+          {formatTokens(p)}
+        </Tag.CheckableTag>
+      ))}
+    </div>
+  );
+}
 
 interface ConfigFormValues {
   kind: 'chat' | 'embedding';
@@ -45,6 +78,11 @@ interface ConfigFormValues {
   model_name: string;
   embed_dim?: number;
   params_json?: string;
+  provider: string;
+  input_modalities: ('text' | 'image')[];
+  max_input_tokens?: number;
+  max_output_tokens?: number;
+  thinking: 'default' | 'on' | 'off';
   is_default: boolean;
 }
 
@@ -53,6 +91,7 @@ function ModelConfigTab() {
   const loadModels = useChat((s) => s.loadModels);
   const isAdmin = user?.role === 'admin';
   const [configs, setConfigs] = useState<ModelConfig[]>([]);
+  const [providers, setProviders] = useState<ModelProvider[]>([]);
   const [loading, setLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ModelConfig | null>(null);
@@ -60,6 +99,10 @@ function ModelConfigTab() {
   const [testingId, setTestingId] = useState<number | null>(null);
   const [form] = Form.useForm<ConfigFormValues>();
   const kind = Form.useWatch('kind', form);
+  const provider = Form.useWatch('provider', form);
+  const maxInput = Form.useWatch('max_input_tokens', form);
+  const maxOutput = Form.useWatch('max_output_tokens', form);
+  const thinkingSupported = providers.find((p) => p.id === provider)?.thinking_supported ?? false;
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -72,12 +115,21 @@ function ModelConfigTab() {
 
   useEffect(() => {
     void refresh();
+    api<ModelProvider[]>('/model-configs/providers').then(setProviders).catch(() => undefined);
   }, [refresh]);
 
   const openCreate = () => {
     setEditing(null);
     form.resetFields();
-    form.setFieldsValue({ kind: 'chat', is_default: configs.length === 0 });
+    form.setFieldsValue({
+      kind: 'chat',
+      is_default: configs.length === 0,
+      provider: 'other',
+      input_modalities: ['text', 'image'],
+      max_input_tokens: DEFAULT_MAX_INPUT,
+      max_output_tokens: DEFAULT_MAX_OUTPUT,
+      thinking: 'default',
+    });
     setModalOpen(true);
   };
 
@@ -93,6 +145,11 @@ function ModelConfigTab() {
       params_json: Object.keys(record.params_json).length
         ? JSON.stringify(record.params_json, null, 2)
         : undefined,
+      provider: record.provider ?? 'other',
+      input_modalities: record.input_modalities ?? ['text', 'image'],
+      max_input_tokens: record.max_input_tokens ?? DEFAULT_MAX_INPUT,
+      max_output_tokens: record.max_output_tokens ?? DEFAULT_MAX_OUTPUT,
+      thinking: record.thinking ?? 'default',
       is_default: record.is_default,
     });
     setModalOpen(true);
@@ -118,6 +175,11 @@ function ModelConfigTab() {
         model_name: values.model_name,
         params_json: params,
         embed_dim: values.kind === 'embedding' ? values.embed_dim : null,
+        provider: values.provider,
+        input_modalities: values.input_modalities,
+        max_input_tokens: values.max_input_tokens ?? null,
+        max_output_tokens: values.max_output_tokens ?? null,
+        thinking: thinkingSupported ? values.thinking : 'default',
         is_default: values.is_default,
         ...(values.api_key ? { api_key: values.api_key } : {}),
       };
@@ -225,6 +287,12 @@ function ModelConfigTab() {
           { title: 'Base URL', dataIndex: 'base_url', ellipsis: true },
           { title: 'API Key', dataIndex: 'api_key_masked', width: 120 },
           {
+            title: '上下文',
+            dataIndex: 'max_input_tokens',
+            width: 80,
+            render: (v: number | null) => (v ? formatTokens(v) : '-'),
+          },
+          {
             title: '维度',
             dataIndex: 'embed_dim',
             width: 80,
@@ -276,38 +344,142 @@ function ModelConfigTab() {
         onCancel={() => setModalOpen(false)}
         onOk={() => void save()}
         confirmLoading={saving}
-        width={560}
+        width={640}
+        centered
         destroyOnClose
+        styles={{ body: { maxHeight: 'calc(100vh - 260px)', overflowY: 'auto', paddingRight: 4 } }}
       >
-        <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
-          <Form.Item name="kind" label="类型" rules={[{ required: true }]}>
-            <Select
-              disabled={!!editing}
-              options={[
-                { value: 'chat', label: '对话模型' },
-                { value: 'embedding', label: 'Embedding 模型' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="name" label="显示名称" rules={[{ required: true, message: '请输入名称' }]}>
-            <Input placeholder="如：DeepSeek-V3" />
-          </Form.Item>
+        <Form form={form} layout="vertical" className="compact-form" style={{ marginTop: 12 }}>
+          <div style={{ display: 'flex', gap: 16 }}>
+            <Form.Item name="kind" label="类型" rules={[{ required: true }]} style={{ width: 160 }}>
+              <Select
+                disabled={!!editing}
+                options={[
+                  { value: 'chat', label: '对话模型' },
+                  { value: 'embedding', label: 'Embedding 模型' },
+                ]}
+              />
+            </Form.Item>
+            <Form.Item name="name" label="显示名称" rules={[{ required: true, message: '请输入名称' }]} style={{ flex: 1 }}>
+              <Input placeholder="如：DeepSeek-V3" />
+            </Form.Item>
+          </div>
           <Form.Item name="base_url" label="Base URL" rules={[{ required: true, message: '请输入 Base URL' }]}>
             <Input placeholder="https://api.deepseek.com/v1" />
           </Form.Item>
-          <Form.Item
-            name="api_key"
-            label="API Key"
-            rules={editing ? [] : [{ required: true, message: '请输入 API Key' }]}
-          >
-            <Input.Password
-              placeholder={editing ? '留空保持不变' : 'sk-...'}
-              autoComplete="new-password"
-            />
-          </Form.Item>
-          <Form.Item name="model_name" label="模型名" rules={[{ required: true, message: '请输入模型名' }]}>
-            <Input placeholder="deepseek-chat / text-embedding-v3" />
-          </Form.Item>
+          <div style={{ display: 'flex', gap: 16 }}>
+            <Form.Item
+              name="api_key"
+              label="API Key"
+              style={{ flex: 1 }}
+              rules={editing ? [] : [{ required: true, message: '请输入 API Key' }]}
+            >
+              <Input.Password
+                placeholder={editing ? '留空保持不变' : 'sk-...'}
+                autoComplete="new-password"
+              />
+            </Form.Item>
+            <Form.Item name="model_name" label="模型名" rules={[{ required: true, message: '请输入模型名' }]} style={{ flex: 1 }}>
+              <Input placeholder="deepseek-chat / text-embedding-v3" />
+            </Form.Item>
+          </div>
+          {kind !== 'embedding' && (
+            <>
+              <div style={{ display: 'flex', gap: 16 }}>
+                <Form.Item
+                  name="provider"
+                  label="模型提供商"
+                  rules={[{ required: true }]}
+                  style={{ flex: 1 }}
+                  extra="厂商参数由平台自动注入"
+                >
+                  <Select
+                    options={providers.map((p) => ({ value: p.id, label: p.label }))}
+                    onChange={(id) => {
+                      const supported = providers.find((p) => p.id === id)?.thinking_supported;
+                      if (!supported) form.setFieldValue('thinking', 'default');
+                    }}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="thinking"
+                  label="思考模式"
+                  style={{ flex: 1 }}
+                  extra={
+                    thinkingSupported
+                      ? '自动：跟随模型默认'
+                      : '无请求级开关（如 DeepSeek 用 reasoner 模型名）'
+                  }
+                >
+                  <Select
+                    disabled={!thinkingSupported}
+                    options={[
+                      { value: 'default', label: '自动' },
+                      { value: 'on', label: '开启' },
+                      { value: 'off', label: '关闭' },
+                    ]}
+                  />
+                </Form.Item>
+              </div>
+              <Form.Item
+                name="input_modalities"
+                label="支持的输入类型"
+                rules={[{ required: true, message: '至少选择一种输入类型' }]}
+              >
+                <Select
+                  mode="multiple"
+                  options={[
+                    { value: 'text', label: '文本' },
+                    { value: 'image', label: '图像' },
+                  ]}
+                />
+              </Form.Item>
+              <div style={{ display: 'flex', gap: 16 }}>
+                <Form.Item
+                  name="max_input_tokens"
+                  label="上下文窗口（Token 数）"
+                  style={{ flex: 1, marginBottom: 0 }}
+                >
+                  <InputNumber<number>
+                    min={1}
+                    style={{ width: '100%' }}
+                    placeholder={`如 ${DEFAULT_MAX_INPUT.toLocaleString()}`}
+                    formatter={(v) => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                    parser={(v) => Number((v ?? '').replace(/,/g, ''))}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="max_output_tokens"
+                  label="最大输出 Token"
+                  style={{ flex: 1, marginBottom: 0 }}
+                >
+                  <InputNumber<number>
+                    min={1}
+                    style={{ width: '100%' }}
+                    placeholder={`如 ${DEFAULT_MAX_OUTPUT.toLocaleString()}`}
+                    formatter={(v) => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                    parser={(v) => Number((v ?? '').replace(/,/g, ''))}
+                  />
+                </Form.Item>
+              </div>
+              <div style={{ display: 'flex', gap: 16, marginBottom: 14 }}>
+                <div style={{ flex: 1 }}>
+                  <TokenPresets
+                    presets={CONTEXT_PRESETS}
+                    value={maxInput}
+                    onPick={(v) => form.setFieldValue('max_input_tokens', v)}
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <TokenPresets
+                    presets={OUTPUT_PRESETS}
+                    value={maxOutput}
+                    onPick={(v) => form.setFieldValue('max_output_tokens', v)}
+                  />
+                </div>
+              </div>
+            </>
+          )}
           {kind === 'embedding' && (
             <Form.Item
               name="embed_dim"
@@ -318,10 +490,10 @@ function ModelConfigTab() {
               <InputNumber min={1} style={{ width: '100%' }} placeholder="如 1024 / 1536" />
             </Form.Item>
           )}
-          <Form.Item name="params_json" label="模型参数（JSON，可选）">
-            <Input.TextArea rows={3} placeholder='{"temperature": 0.7}' style={{ fontFamily: 'monospace' }} />
+          <Form.Item name="params_json" label="高级参数（JSON，可选，优先于自动注入）">
+            <Input.TextArea rows={2} placeholder='{"temperature": 0.7}' style={{ fontFamily: 'monospace' }} />
           </Form.Item>
-          <Form.Item name="is_default" label="设为默认" valuePropName="checked">
+          <Form.Item name="is_default" label="设为默认" valuePropName="checked" style={{ marginBottom: 0 }}>
             <Switch />
           </Form.Item>
         </Form>

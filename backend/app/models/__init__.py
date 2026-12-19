@@ -80,6 +80,19 @@ class ModelConfig(Base):
     model_name: Mapped[str] = mapped_column(String(128))
     params_json: Mapped[dict] = mapped_column(JSON, default=dict)
     embed_dim: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Provider id from services.model_providers; drives thinking param injection.
+    provider: Mapped[str] = mapped_column(
+        String(32), default="other", server_default="other"
+    )
+    # ["text", "image"]; None = unknown, treated as text+image for compatibility.
+    input_modalities: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Context window; feeds the model profile so summarization uses fractions.
+    max_input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # default = follow model; on/off inject provider-specific thinking params.
+    thinking: Mapped[str] = mapped_column(
+        String(16), default="default", server_default="default"
+    )
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

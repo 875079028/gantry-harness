@@ -17,7 +17,9 @@ import { api } from '../../api/client';
 import type { Message, PermissionMode, UploadedFile } from '../../api/types';
 import { useChat } from '../../stores/chat';
 
-const ACCEPT = '.png,.jpg,.jpeg,.webp,.gif,.pdf,.txt,.md,.docx';
+const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp,.gif';
+const DOC_ACCEPT = '.pdf,.txt,.md,.docx';
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
 function FileChip({
   file,
@@ -101,6 +103,9 @@ export default function ChatPage() {
   const active = conversations.find((c) => c.id === activeId);
   const defaultModel = models.find((m) => m.is_default);
   const currentModelId = active?.model_config_id ?? defaultModel?.id;
+  const currentModel = models.find((m) => m.id === currentModelId);
+  // null = legacy config without declared modalities; keep image support.
+  const supportsImage = (currentModel?.input_modalities ?? ['text', 'image']).includes('image');
   const permissionMode: PermissionMode = active?.permission_mode ?? draftPermissionMode;
 
   useEffect(() => {
@@ -129,6 +134,10 @@ export default function ChatPage() {
   };
 
   const uploadFile = async (file: File) => {
+    if (!supportsImage && IMAGE_EXT_RE.test(file.name)) {
+      message.warning('当前模型不支持图片输入，可更换支持图像的模型');
+      return;
+    }
     setUploadingCount((n) => n + 1);
     try {
       const form = new FormData();
@@ -270,7 +279,7 @@ export default function ChatPage() {
             prefix={
               <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
                 <Upload
-                  accept={ACCEPT}
+                  accept={supportsImage ? `${IMAGE_ACCEPT},${DOC_ACCEPT}` : DOC_ACCEPT}
                   multiple
                   showUploadList={false}
                   beforeUpload={(file) => {
@@ -279,7 +288,13 @@ export default function ChatPage() {
                   }}
                   disabled={busy}
                 >
-                  <Tooltip title="上传图片或文档（png/jpg/webp/gif/pdf/txt/md/docx）">
+                  <Tooltip
+                    title={
+                      supportsImage
+                        ? '上传图片或文档（png/jpg/webp/gif/pdf/txt/md/docx）'
+                        : '当前模型仅支持文档（pdf/txt/md/docx）'
+                    }
+                  >
                     <Button
                       type="text"
                       icon={<PaperClipOutlined />}

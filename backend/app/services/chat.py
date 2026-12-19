@@ -214,6 +214,15 @@ async def start_chat(
     if manager.get_active(conv.id) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "当前对话正在回答中")
     model_config = await resolve_chat_model(db, conv)
+    # Gate image input by the model's declared modalities (None = text+image).
+    modalities = model_config.input_modalities or ["text", "image"]
+    if "image" not in modalities and any(
+        a.kind == "image" for a in attachments or []
+    ):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"当前模型「{model_config.name}」不支持图片输入，请移除图片或更换模型",
+        )
     agent = await _get_agent(db, factory, user, conv, model_config)
 
     attachment_dicts = [a.model_dump() for a in (attachments or [])]

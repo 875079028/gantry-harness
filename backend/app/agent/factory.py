@@ -36,6 +36,7 @@ from app.core.config import settings
 from app.core.crypto import decrypt_secret
 from app.models import McpServer, ModelConfig, PermissionMode
 from app.services.mcp import load_enabled_tools
+from app.services.model_providers import merge_model_kwargs, thinking_kwargs
 from app.services.skills import enabled_view_dir
 
 SYSTEM_PROMPT = """你是 Gantry 平台上的智能助手，能够规划任务、调用工具、读写工作区文件并回答用户问题。
@@ -207,12 +208,23 @@ class AgentFactory:
         permission_mode: str,
         security: dict,
     ) -> Any:
+        # Thinking params are injected per provider; params_json overrides them.
+        model_kwargs = merge_model_kwargs(
+            thinking_kwargs(config.provider, config.thinking),
+            config.params_json or {},
+        )
+        if config.max_output_tokens:
+            model_kwargs.setdefault("max_tokens", config.max_output_tokens)
+        if config.max_input_tokens:
+            # Feeds deepagents' summarization defaults: fraction-based trigger
+            # (85%) / keep (10%) instead of the fixed 170k-token fallback.
+            model_kwargs["profile"] = {"max_input_tokens": config.max_input_tokens}
         model = ChatOpenAI(
             base_url=config.base_url,
             api_key=decrypt_secret(config.api_key_enc),
             model=config.model_name,
             streaming=True,
-            **(config.params_json or {}),
+            **model_kwargs,
         )
         workspace = settings.workspace_dir(user_id)
         workspace.mkdir(parents=True, exist_ok=True)

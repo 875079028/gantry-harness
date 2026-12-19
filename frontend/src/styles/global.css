@@ -779,3 +779,13 @@ body {
   max-width: 640px;
   margin: 80px auto;
 }
+
+/* 模型配置弹窗：紧凑行距，避免表单超出屏幕 */
+.compact-form .ant-form-item {
+  margin-bottom: 14px;
+}
+
+.compact-form .ant-form-item-extra {
+  font-size: 12px;
+  min-height: auto;
+}

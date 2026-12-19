@@ -55,6 +55,11 @@ class ModelConfigCreate(BaseModel):
     model_name: str = Field(min_length=1, max_length=128)
     params_json: dict[str, Any] = Field(default_factory=dict)
     embed_dim: int | None = Field(default=None, ge=1)
+    provider: str = Field(default="other", max_length=32)
+    input_modalities: list[Literal["text", "image"]] | None = None
+    max_input_tokens: int | None = Field(default=None, ge=1)
+    max_output_tokens: int | None = Field(default=None, ge=1)
+    thinking: Literal["default", "on", "off"] = "default"
     is_default: bool = False
 
 
@@ -65,6 +70,11 @@ class ModelConfigUpdate(BaseModel):
     model_name: str | None = Field(default=None, min_length=1, max_length=128)
     params_json: dict[str, Any] | None = None
     embed_dim: int | None = Field(default=None, ge=1)
+    provider: str | None = Field(default=None, max_length=32)
+    input_modalities: list[Literal["text", "image"]] | None = None
+    max_input_tokens: int | None = Field(default=None, ge=1)
+    max_output_tokens: int | None = Field(default=None, ge=1)
+    thinking: Literal["default", "on", "off"] | None = None
     is_default: bool | None = None
 
 
@@ -79,9 +89,20 @@ class ModelConfigOut(BaseModel):
     model_name: str
     params_json: dict[str, Any]
     embed_dim: int | None
+    provider: str
+    input_modalities: list[str] | None
+    max_input_tokens: int | None
+    max_output_tokens: int | None
+    thinking: str
     is_default: bool
     created_at: datetime
     updated_at: datetime
+
+
+class ModelProviderOut(BaseModel):
+    id: str
+    label: str
+    thinking_supported: bool
 
 
 class ModelTestResult(BaseModel):

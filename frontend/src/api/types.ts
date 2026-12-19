@@ -23,9 +23,20 @@ export interface ModelConfig {
   model_name: string;
   params_json: Record<string, unknown>;
   embed_dim: number | null;
+  provider: string;
+  input_modalities: ('text' | 'image')[] | null;
+  max_input_tokens: number | null;
+  max_output_tokens: number | null;
+  thinking: 'default' | 'on' | 'off';
   is_default: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface ModelProvider {
+  id: string;
+  label: string;
+  thinking_supported: boolean;
 }
 
 export interface ModelTestResult {

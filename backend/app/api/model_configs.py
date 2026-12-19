@@ -12,8 +12,10 @@ from app.schemas import (
     ModelConfigCreate,
     ModelConfigOut,
     ModelConfigUpdate,
+    ModelProviderOut,
     ModelTestResult,
 )
+from app.services.model_providers import PROVIDERS, provider_ids
 from app.services.model_test import test_model
 
 router = APIRouter(prefix="/model-configs", tags=["model-configs"])
@@ -48,6 +50,16 @@ async def _clear_default(db: AsyncSession, kind: str, keep_id: int | None = None
     await db.execute(stmt.values(is_default=False))
 
 
+@router.get("/providers", response_model=list[ModelProviderOut])
+async def list_providers(_: User = Depends(get_current_user)):
+    return [
+        ModelProviderOut(
+            id=p["id"], label=p["label"], thinking_supported=p["thinking"] is not None
+        )
+        for p in PROVIDERS
+    ]
+
+
 @router.get("", response_model=list[ModelConfigOut])
 async def list_configs(
     kind: str | None = None,
@@ -71,6 +83,8 @@ async def create_config(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "Embedding 模型必须填写向量维度"
         )
+    if body.provider not in provider_ids():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "未知的模型提供商")
     config = ModelConfig(
         kind=body.kind,
         name=body.name,
@@ -79,6 +93,11 @@ async def create_config(
         model_name=body.model_name,
         params_json=body.params_json,
         embed_dim=body.embed_dim,
+        provider=body.provider,
+        input_modalities=body.input_modalities,
+        max_input_tokens=body.max_input_tokens,
+        max_output_tokens=body.max_output_tokens,
+        thinking=body.thinking,
         is_default=body.is_default,
         created_by=admin.id,
     )
@@ -100,6 +119,8 @@ async def update_config(
 ):
     config = await _get_or_404(db, config_id)
     data = body.model_dump(exclude_unset=True)
+    if data.get("provider") is not None and data["provider"] not in provider_ids():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "未知的模型提供商")
     if "api_key" in data:
         api_key = data.pop("api_key")
         if api_key:
