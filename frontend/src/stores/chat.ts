@@ -14,8 +14,12 @@ import type {
 
 export type RunStatus = 'idle' | 'running' | 'waiting_user';
 
+const CONV_PAGE_SIZE = 20;
+
 interface ChatState {
   conversations: Conversation[];
+  convHasMore: boolean;
+  convLoading: boolean;
   activeId: number | null;
   messages: Message[];
   models: ModelConfig[];
@@ -25,6 +29,7 @@ interface ChatState {
   draftPermissionMode: PermissionMode;
 
   loadConversations: () => Promise<void>;
+  loadMoreConversations: () => Promise<void>;
   loadModels: () => Promise<void>;
   createConversation: () => Promise<number | null>;
   selectConversation: (id: number) => Promise<void>;
@@ -244,6 +249,8 @@ export const useChat = create<ChatState>((set, get) => {
 
   return {
     conversations: [],
+    convHasMore: false,
+    convLoading: false,
     activeId: null,
     messages: [],
     models: [],
@@ -252,8 +259,38 @@ export const useChat = create<ChatState>((set, get) => {
     draftPermissionMode: 'ask',
 
     loadConversations: async () => {
-      const conversations = await api<Conversation[]>('/conversations');
-      set({ conversations });
+      if (get().convLoading) return;
+      // Refresh keeps however many items were already loaded (backend caps at 100).
+      const limit = Math.min(100, Math.max(CONV_PAGE_SIZE, get().conversations.length));
+      set({ convLoading: true });
+      try {
+        const conversations = await api<Conversation[]>(
+          `/conversations?limit=${limit}&offset=0`,
+        );
+        set({ conversations, convHasMore: conversations.length === limit });
+      } finally {
+        set({ convLoading: false });
+      }
+    },
+
+    loadMoreConversations: async () => {
+      if (get().convLoading || !get().convHasMore) return;
+      set({ convLoading: true });
+      try {
+        const items = await api<Conversation[]>(
+          `/conversations?limit=${CONV_PAGE_SIZE}&offset=${get().conversations.length}`,
+        );
+        set((s) => {
+          // Offset can drift after create/delete: dedupe by id.
+          const seen = new Set(s.conversations.map((c) => c.id));
+          return {
+            conversations: [...s.conversations, ...items.filter((c) => !seen.has(c.id))],
+            convHasMore: items.length === CONV_PAGE_SIZE,
+          };
+        });
+      } finally {
+        set({ convLoading: false });
+      }
     },
 
     loadModels: async () => {

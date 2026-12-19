@@ -10,7 +10,7 @@ import {
 } from '@ant-design/icons';
 import { Button, Empty, Popconfirm, Tooltip, Tree, message } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type Key } from 'react';
 import { api } from '../../api/client';
 
 interface FileEntry {
@@ -33,6 +33,8 @@ const ROOTS = [
   { root: 'workspace', label: '工作区', virtual: '/workspace' },
   { root: 'uploads', label: '上传文件', virtual: '/uploads' },
 ];
+
+const ROOT_KEYS = ROOTS.map((r) => `${r.root}:`);
 
 const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
 const DOC_EXTS = ['.pdf', '.txt', '.md', '.docx'];
@@ -76,6 +78,12 @@ export default function FilePanel() {
   const [treeData, setTreeData] = useState<FileNode[]>([]);
   const [treeKey, setTreeKey] = useState(0);
   const [empty, setEmpty] = useState(false);
+  // Roots start expanded so the file list is visible without extra clicks.
+  const [expandedKeys, setExpandedKeys] = useState<Key[]>(ROOT_KEYS);
+
+  useEffect(() => {
+    setExpandedKeys(ROOT_KEYS);
+  }, [treeKey]);
 
   const initRoots = useCallback(async () => {
     const roots: FileNode[] = ROOTS.map((r) => ({
@@ -230,6 +238,8 @@ export default function FilePanel() {
           <Tree
             key={treeKey}
             treeData={treeData}
+            expandedKeys={expandedKeys}
+            onExpand={(keys) => setExpandedKeys(keys)}
             loadData={onLoadData}
             titleRender={titleRender}
             selectable={false}

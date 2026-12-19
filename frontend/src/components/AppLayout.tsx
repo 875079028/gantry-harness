@@ -20,10 +20,11 @@ import {
   Menu,
   Modal,
   Popconfirm,
+  Spin,
   Tag,
   message,
 } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type UIEvent } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../stores/auth';
@@ -45,8 +46,11 @@ export default function AppLayout() {
   // Select only what the sidebar needs: streaming message updates must not
   // re-render the whole layout on every token.
   const conversations = useChat((s) => s.conversations);
+  const convHasMore = useChat((s) => s.convHasMore);
+  const convLoading = useChat((s) => s.convLoading);
   const activeId = useChat((s) => s.activeId);
   const loadConversations = useChat((s) => s.loadConversations);
+  const loadMoreConversations = useChat((s) => s.loadMoreConversations);
   const selectConversation = useChat((s) => s.selectConversation);
   const deleteConversation = useChat((s) => s.deleteConversation);
   const newChat = useChat((s) => s.newChat);
@@ -89,6 +93,13 @@ export default function AppLayout() {
     void selectConversation(id);
   };
 
+  const onHistoryScroll = (e: UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (convHasMore && !convLoading && el.scrollTop + el.clientHeight >= el.scrollHeight - 24) {
+      void loadMoreConversations();
+    }
+  };
+
   return (
     <Layout style={{ height: '100vh' }}>
       <Layout.Sider width={248} className="app-sider" theme="light">
@@ -105,7 +116,7 @@ export default function AppLayout() {
         />
         <div className="history-section">
           <div className="history-title">历史对话</div>
-          <div className="history-list">
+          <div className="history-list" onScroll={onHistoryScroll}>
             {conversations.map((conv) => (
               <div
                 key={conv.id}
@@ -134,9 +145,14 @@ export default function AppLayout() {
                 </Popconfirm>
               </div>
             ))}
-            {conversations.length === 0 && (
+            {conversations.length === 0 && !convLoading && (
               <div style={{ textAlign: 'center', color: '#c0c4cc', padding: 16, fontSize: 12.5 }}>
                 暂无历史对话
+              </div>
+            )}
+            {convLoading && (
+              <div style={{ textAlign: 'center', padding: '8px 0' }}>
+                <Spin size="small" />
               </div>
             )}
           </div>

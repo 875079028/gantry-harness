@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -59,12 +59,17 @@ async def _validate_chat_config(db: AsyncSession, config_id: int) -> None:
 
 @router.get("", response_model=list[ConversationOut])
 async def list_conversations(
-    db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     stmt = (
         select(Conversation)
         .where(Conversation.user_id == user.id)
         .order_by(Conversation.last_message_at.desc().nulls_last(), Conversation.id.desc())
+        .limit(limit)
+        .offset(offset)
     )
     return (await db.scalars(stmt)).all()
 
