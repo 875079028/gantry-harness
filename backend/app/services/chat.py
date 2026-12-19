@@ -35,6 +35,7 @@ from app.models import (
 )
 from app.schemas import AttachmentRef, ResumeRequest
 from app.services.files import build_message_content
+from app.services.settings import get_setting
 
 log = logging.getLogger(__name__)
 
@@ -86,8 +87,15 @@ async def _get_agent(
     mcp_servers = list(
         (await db.scalars(select(McpServer).where(McpServer.enabled.is_(True)))).all()
     )
+    security = await get_setting(db, "security_settings") or {}
     return await factory.get(
-        user.id, conv.id, config, bool(skills_count), mcp_servers
+        user.id,
+        conv.id,
+        config,
+        bool(skills_count),
+        mcp_servers,
+        permission_mode=conv.permission_mode,
+        security=security,
     )
 
 

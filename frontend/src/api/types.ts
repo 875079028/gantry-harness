@@ -35,10 +35,13 @@ export interface ModelTestResult {
   embed_dim: number | null;
 }
 
+export type PermissionMode = 'ask' | 'allow_all';
+
 export interface Conversation {
   id: number;
   title: string;
   model_config_id: number | null;
+  permission_mode: PermissionMode;
   created_at: string;
   last_message_at: string | null;
 }
@@ -125,6 +128,18 @@ export interface RunInfo {
 
 export interface SystemSettings {
   registration_open: boolean;
+}
+
+export interface ExecuteRule {
+  pattern: string;
+  action: 'ask' | 'allow';
+}
+
+export interface SecuritySettings {
+  execute_policy: 'always_ask' | 'rules' | 'never_ask';
+  execute_rules: ExecuteRule[];
+  delete_approval: boolean;
+  memory_write_approval: boolean;
 }
 
 export interface UploadedFile {

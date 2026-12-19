@@ -419,6 +419,23 @@ body {
   background: #eef2ff !important;
 }
 
+/* Permission-mode dropdown beside the attach button: same borderless look. */
+.mode-select {
+  color: #6b7280;
+}
+
+.mode-select .ant-select-selection-item {
+  font-size: 13px;
+}
+
+.mode-select:hover {
+  color: #4f46e5;
+}
+
+.mode-select.ant-select-disabled {
+  color: #d1d5db;
+}
+
 .att-pending {
   display: flex;
   flex-wrap: wrap;

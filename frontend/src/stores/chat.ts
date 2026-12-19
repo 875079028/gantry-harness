@@ -6,6 +6,7 @@ import type {
   Conversation,
   Message,
   ModelConfig,
+  PermissionMode,
   RunInfo,
   SSEEnvelope,
   UploadedFile,
@@ -20,6 +21,8 @@ interface ChatState {
   models: ModelConfig[];
   runStatus: RunStatus;
   loadingMessages: boolean;
+  // Mode picked before the first message creates the conversation.
+  draftPermissionMode: PermissionMode;
 
   loadConversations: () => Promise<void>;
   loadModels: () => Promise<void>;
@@ -27,6 +30,8 @@ interface ChatState {
   selectConversation: (id: number) => Promise<void>;
   deleteConversation: (id: number) => Promise<void>;
   switchModel: (modelId: number) => Promise<void>;
+  switchPermissionMode: (mode: PermissionMode) => Promise<void>;
+  setDraftPermissionMode: (mode: PermissionMode) => void;
   send: (content: string, attachments?: UploadedFile[]) => Promise<void>;
   stop: () => Promise<void>;
   resumeInterrupt: (
@@ -244,6 +249,7 @@ export const useChat = create<ChatState>((set, get) => {
     models: [],
     runStatus: 'idle',
     loadingMessages: false,
+    draftPermissionMode: 'ask',
 
     loadConversations: async () => {
       const conversations = await api<Conversation[]>('/conversations');
@@ -259,7 +265,10 @@ export const useChat = create<ChatState>((set, get) => {
       const defaultModel = get().models.find((m) => m.is_default);
       const conv = await api<Conversation>('/conversations', {
         method: 'POST',
-        body: JSON.stringify({ model_config_id: defaultModel?.id ?? null }),
+        body: JSON.stringify({
+          model_config_id: defaultModel?.id ?? null,
+          permission_mode: get().draftPermissionMode,
+        }),
       });
       set((s) => ({ conversations: [conv, ...s.conversations] }));
       await get().selectConversation(conv.id);
@@ -325,6 +334,20 @@ export const useChat = create<ChatState>((set, get) => {
         conversations: s.conversations.map((c) => (c.id === id ? conv : c)),
       }));
     },
+
+    switchPermissionMode: async (mode) => {
+      const id = get().activeId;
+      if (!id) return;
+      const conv = await api<Conversation>(`/conversations/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ permission_mode: mode }),
+      });
+      set((s) => ({
+        conversations: s.conversations.map((c) => (c.id === id ? conv : c)),
+      }));
+    },
+
+    setDraftPermissionMode: (mode) => set({ draftPermissionMode: mode }),
 
     send: async (content, attachments = []) => {
       const text = content.trim();

@@ -3,8 +3,10 @@ import {
   FileImageOutlined,
   FileTextOutlined,
   LoadingOutlined,
+  LockOutlined,
   PaperClipOutlined,
   RobotOutlined,
+  UnlockOutlined,
 } from '@ant-design/icons';
 import { Sender } from '@ant-design/x';
 import { Button, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
@@ -12,7 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import BlocksRenderer from '../../components/chat/BlocksRenderer';
 import FilePanel from '../../components/chat/FilePanel';
 import { api } from '../../api/client';
-import type { Message, UploadedFile } from '../../api/types';
+import type { Message, PermissionMode, UploadedFile } from '../../api/types';
 import { useChat } from '../../stores/chat';
 
 const ACCEPT = '.png,.jpg,.jpeg,.webp,.gif,.pdf,.txt,.md,.docx';
@@ -82,8 +84,11 @@ export default function ChatPage() {
     models,
     runStatus,
     loadingMessages,
+    draftPermissionMode,
     loadModels,
     switchModel,
+    switchPermissionMode,
+    setDraftPermissionMode,
     send,
     stop,
   } = useChat();
@@ -96,6 +101,7 @@ export default function ChatPage() {
   const active = conversations.find((c) => c.id === activeId);
   const defaultModel = models.find((m) => m.is_default);
   const currentModelId = active?.model_config_id ?? defaultModel?.id;
+  const permissionMode: PermissionMode = active?.permission_mode ?? draftPermissionMode;
 
   useEffect(() => {
     void loadModels();
@@ -143,6 +149,21 @@ export default function ChatPage() {
     try {
       await switchModel(modelId);
       message.success('已切换模型，下一轮回答生效');
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '切换失败');
+    }
+  };
+
+  const handleSwitchMode = async (mode: PermissionMode) => {
+    if (!active) {
+      setDraftPermissionMode(mode);
+      return;
+    }
+    try {
+      await switchPermissionMode(mode);
+      message.success(
+        mode === 'allow_all' ? '已允许所有权限，敏感操作将自动执行' : '已切换为每次询问'
+      );
     } catch (err) {
       message.error(err instanceof Error ? err.message : '切换失败');
     }
@@ -247,25 +268,64 @@ export default function ChatPage() {
                 : '输入消息，Enter 发送，Shift+Enter 换行，可粘贴文件'
             }
             prefix={
-              <Upload
-                accept={ACCEPT}
-                multiple
-                showUploadList={false}
-                beforeUpload={(file) => {
-                  void uploadFile(file as File);
-                  return false;
-                }}
-                disabled={busy}
-              >
-                <Tooltip title="上传图片或文档（png/jpg/webp/gif/pdf/txt/md/docx）">
-                  <Button
-                    type="text"
-                    icon={<PaperClipOutlined />}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                <Upload
+                  accept={ACCEPT}
+                  multiple
+                  showUploadList={false}
+                  beforeUpload={(file) => {
+                    void uploadFile(file as File);
+                    return false;
+                  }}
+                  disabled={busy}
+                >
+                  <Tooltip title="上传图片或文档（png/jpg/webp/gif/pdf/txt/md/docx）">
+                    <Button
+                      type="text"
+                      icon={<PaperClipOutlined />}
+                      disabled={busy}
+                      className="attach-btn"
+                    />
+                  </Tooltip>
+                </Upload>
+                <Tooltip
+                  title={
+                    permissionMode === 'allow_all'
+                      ? '跳过所有审批自动执行（上传/技能目录仍只读）'
+                      : '敏感操作按「设置 → 安全设置」逐次审批'
+                  }
+                >
+                  <Select<PermissionMode>
+                    className="mode-select"
+                    variant="borderless"
+                    size="small"
+                    style={{ width: 132 }}
+                    value={permissionMode}
                     disabled={busy}
-                    className="attach-btn"
+                    onChange={(mode) => void handleSwitchMode(mode)}
+                    options={[
+                      {
+                        value: 'ask',
+                        label: (
+                          <span>
+                            <LockOutlined style={{ marginRight: 5 }} />
+                            每次询问
+                          </span>
+                        ),
+                      },
+                      {
+                        value: 'allow_all',
+                        label: (
+                          <span>
+                            <UnlockOutlined style={{ marginRight: 5 }} />
+                            允许所有权限
+                          </span>
+                        ),
+                      },
+                    ]}
                   />
                 </Tooltip>
-              </Upload>
+              </div>
             }
           />
         </div>

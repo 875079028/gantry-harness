@@ -78,7 +78,10 @@ async def create_conversation(
     if body.model_config_id is not None:
         await _validate_chat_config(db, body.model_config_id)
     conv = Conversation(
-        user_id=user.id, title=body.title, model_config_id=body.model_config_id
+        user_id=user.id,
+        title=body.title,
+        model_config_id=body.model_config_id,
+        permission_mode=body.permission_mode,
     )
     db.add(conv)
     await db.commit()
@@ -115,6 +118,18 @@ async def update_conversation(
             )
         await _validate_chat_config(db, body.model_config_id)
         conv.model_config_id = body.model_config_id
+    if (
+        body.permission_mode is not None
+        and body.permission_mode != conv.permission_mode
+    ):
+        # Same guard as model switching: approval rules are baked into the
+        # agent, so never change them mid-run (incl. pending approvals).
+        if request.app.state.run_manager.get_active(conv.id) is not None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "回答进行中，不能切换权限模式，请先停止或等待完成",
+            )
+        conv.permission_mode = body.permission_mode
     if body.title is not None:
         conv.title = body.title
     await db.commit()

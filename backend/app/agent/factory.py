@@ -10,6 +10,7 @@ Global capabilities (admin-managed):
 """
 
 from collections import OrderedDict
+from fnmatch import fnmatchcase
 from typing import Any
 
 from deepagents import FilesystemPermission, create_deep_agent
@@ -20,13 +21,13 @@ from deepagents.backends import (
     StoreBackend,
 )
 from deepagents.middleware.summarization import create_summarization_tool_middleware
-from langchain.agents.middleware import TodoListMiddleware
+from langchain.agents.middleware import InterruptOnConfig, TodoListMiddleware
 from langchain_openai import ChatOpenAI
 
 from app.agent.tools import ask_user
 from app.core.config import settings
 from app.core.crypto import decrypt_secret
-from app.models import McpServer, ModelConfig
+from app.models import McpServer, ModelConfig, PermissionMode
 from app.services.mcp import load_enabled_tools
 from app.services.skills import enabled_view_dir
 
@@ -36,11 +37,11 @@ SYSTEM_PROMPT = """你是 Gantry 平台上的智能助手，能够规划任务�
 - 使用与用户相同的语言回答，回答简洁、准确。
 - 复杂任务先用 write_todos 制定计划，执行过程中及时更新任务状态。
 - 缺少关键信息或需要用户决策时，调用 ask_user 工具提问，不要自行假设。
-- 值得长期记住的用户偏好或重要结论，写入 /memories/AGENTS.md（跨会话记忆，写入需用户审批）。
+- 值得长期记住的用户偏好或重要结论，写入 /memories/AGENTS.md（跨会话记忆）。
 - 工作文件一律放在 /workspace/ 目录下，在其中读写文件无需审批。
 - 用户上传的原始文件在 /uploads/ 目录（只读），可用 read_file 回读；图片与文档内容已随消息提供，无需重复读取。
 - /skills/ 是只读技能目录，不要尝试修改其中的文件。
-- 删除文件（delete）与执行 shell 命令（execute）需要用户审批。
+- 删除文件（delete）、执行 shell 命令（execute）、写入长期记忆等敏感操作按平台安全设置可能需要用户审批，被拦截时等待批准，不要反复重试。
 - execute 工具在真实 shell 中执行命令，工作目录就是用户工作区的真实磁盘目录。
   注意：/workspace/、/uploads/ 等虚拟路径在 shell 命令中不存在，shell 里一律使用相对路径
   （如 ls、cat note.txt）；文件读写工具则继续使用虚拟路径。"""
@@ -49,19 +50,56 @@ SYSTEM_PROMPT = """你是 Gantry 平台上的智能助手，能够规划任务�
 # served by the default backend rooted at the user's workspace. Every rule
 # must stay inside a CompositeBackend route prefix: with a shell-capable
 # default backend, deepagents rejects rules that span the default namespace.
-PERMISSIONS = [
-    FilesystemPermission(
-        operations=["write"], paths=["/uploads/**", "/skills/**"], mode="deny"
-    ),
-    FilesystemPermission(
-        operations=["write"], paths=["/memories/**"], mode="interrupt"
-    ),
-]
+READONLY_PERMISSION = FilesystemPermission(
+    operations=["write"], paths=["/uploads/**", "/skills/**"], mode="deny"
+)
+MEMORY_PERMISSION = FilesystemPermission(
+    operations=["write"], paths=["/memories/**"], mode="interrupt"
+)
 
-# Shell commands and file deletion always pause for human approval (HITL
-# interrupt). write_file / edit_file interrupts are generated from PERMISSIONS
-# (only /memories/ writes); user entries below win per tool name.
-INTERRUPT_ON = {"execute": True, "delete": True}
+
+def _execute_interrupt(security: dict) -> bool | InterruptOnConfig | None:
+    """Map the admin execute policy to an interrupt_on entry (None = no pause)."""
+    policy = security.get("execute_policy", "always_ask")
+    if policy == "never_ask":
+        return None
+    if policy == "rules":
+        rules = security.get("execute_rules") or []
+
+        def when(req: Any) -> bool:
+            command = str(req.tool_call["args"].get("command", ""))
+            for rule in rules:
+                if fnmatchcase(command, rule.get("pattern", "")):
+                    return rule.get("action", "ask") == "ask"
+            return True  # unmatched commands default to approval
+
+        return InterruptOnConfig(
+            allowed_decisions=["approve", "reject", "edit"], when=when
+        )
+    return True
+
+
+def _approval_config(
+    permission_mode: str, security: dict
+) -> tuple[list[FilesystemPermission], dict | None]:
+    """Build (permissions, interrupt_on) for the conversation's mode.
+
+    allow_all skips every approval but keeps the read-only baseline.
+    write_file / edit_file interrupts are generated from the permissions;
+    explicit interrupt_on entries win per tool name.
+    """
+    if permission_mode == PermissionMode.ALLOW_ALL:
+        return [READONLY_PERMISSION], None
+    permissions = [READONLY_PERMISSION]
+    if security.get("memory_write_approval", True):
+        permissions.append(MEMORY_PERMISSION)
+    interrupt_on: dict[str, Any] = {}
+    execute = _execute_interrupt(security)
+    if execute is not None:
+        interrupt_on["execute"] = execute
+    if security.get("delete_approval", True):
+        interrupt_on["delete"] = True
+    return permissions, interrupt_on or None
 
 
 class AgentFactory:
@@ -73,7 +111,7 @@ class AgentFactory:
         self._cache: OrderedDict[tuple, Any] = OrderedDict()
 
     def bump_capabilities(self) -> None:
-        """Invalidate cached agents after skill / MCP changes."""
+        """Invalidate cached agents after skill / MCP / security changes."""
         self.capabilities_version += 1
 
     async def get(
@@ -83,6 +121,8 @@ class AgentFactory:
         config: ModelConfig,
         skills_enabled: bool = False,
         mcp_servers: list[McpServer] | None = None,
+        permission_mode: str = PermissionMode.ASK,
+        security: dict | None = None,
     ) -> Any:
         key = (
             user_id,
@@ -90,12 +130,20 @@ class AgentFactory:
             config.id,
             config.updated_at.isoformat() if config.updated_at else "",
             self.capabilities_version,
+            permission_mode,
         )
         agent = self._cache.get(key)
         if agent is not None:
             self._cache.move_to_end(key)
             return agent
-        agent = await self._build(user_id, config, skills_enabled, mcp_servers or [])
+        agent = await self._build(
+            user_id,
+            config,
+            skills_enabled,
+            mcp_servers or [],
+            permission_mode,
+            security or {},
+        )
         self._cache[key] = agent
         while len(self._cache) > self.max_cached:
             self._cache.popitem(last=False)
@@ -107,6 +155,8 @@ class AgentFactory:
         config: ModelConfig,
         skills_enabled: bool,
         mcp_servers: list[McpServer],
+        permission_mode: str,
+        security: dict,
     ) -> Any:
         model = ChatOpenAI(
             base_url=config.base_url,
@@ -145,6 +195,7 @@ class AgentFactory:
             },
         )
         tools = [ask_user, *await load_enabled_tools(mcp_servers)]
+        permissions, interrupt_on = _approval_config(permission_mode, security)
         return create_deep_agent(
             model=model,
             tools=tools,
@@ -160,6 +211,6 @@ class AgentFactory:
             backend=backend,
             store=self.store,
             checkpointer=self.checkpointer,
-            permissions=PERMISSIONS,
-            interrupt_on=INTERRUPT_ON,
+            permissions=permissions,
+            interrupt_on=interrupt_on,
         )
