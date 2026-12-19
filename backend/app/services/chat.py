@@ -113,6 +113,7 @@ def _make_finalize(handle: RunHandle, translator: EventTranslator):
                     content=translator.content_text(),
                     blocks_json=translator.blocks,
                     status=_MSG_STATUS[status_value],
+                    error=error,
                     usage_json=translator.usage,
                 )
             )

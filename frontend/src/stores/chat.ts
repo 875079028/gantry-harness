@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { api } from '../api/client';
+import { ApiError, api } from '../api/client';
 import { openStream } from '../api/sse';
 import type {
   Block,
@@ -221,6 +221,19 @@ function applyEvent(
 }
 
 export const useChat = create<ChatState>((set, get) => {
+  /** Server lost the run (e.g. backend restart): reload terminal state from DB. */
+  const settle = async (convId: number) => {
+    if (get().activeId !== convId) return;
+    closeCurrentStream();
+    try {
+      const messages = await api<Message[]>(`/conversations/${convId}/messages`);
+      if (get().activeId !== convId) return;
+      set({ messages, runStatus: 'idle' });
+    } catch {
+      set({ runStatus: 'idle' });
+    }
+  };
+
   const attach = (convId: number, url: string, method: 'GET' | 'POST', body?: unknown) => {
     closeCurrentStream();
     controller = new AbortController();
@@ -232,19 +245,37 @@ export const useChat = create<ChatState>((set, get) => {
       signal: controller.signal,
       onEvent: (ev) => applyEvent(set, get, convId, ev),
       onError: () => {
-        // Connection dropped but the server run may still be alive: reattach once.
+        // Connection dropped: the run may still be alive, or the server may
+        // have restarted and lost it. Probe before reattaching to avoid an
+        // endless 409 retry loop that locks the input forever.
         if (streamConvId === convId && get().runStatus !== 'idle') {
-          window.setTimeout(() => {
-            if (get().activeId === convId && get().runStatus !== 'idle') {
-              attach(convId, `/conversations/${convId}/stream`, 'GET');
-            }
-          }, 1000);
+          probeAndReattach(convId);
         }
       },
       onClose: () => {
         if (streamConvId === convId) streamConvId = null;
       },
     });
+  };
+
+  const probeAndReattach = (convId: number) => {
+    window.setTimeout(() => {
+      void (async () => {
+        if (get().activeId !== convId || get().runStatus === 'idle') return;
+        try {
+          const run = await api<RunInfo | null>(`/conversations/${convId}/run`);
+          if (get().activeId !== convId || get().runStatus === 'idle') return;
+          if (run && (run.status === 'running' || run.status === 'waiting_user')) {
+            attach(convId, `/conversations/${convId}/stream`, 'GET');
+          } else {
+            await settle(convId);
+          }
+        } catch {
+          // Backend not back yet (restart in progress): probe again.
+          probeAndReattach(convId);
+        }
+      })();
+    }, 1000);
   };
 
   return {
@@ -442,7 +473,17 @@ export const useChat = create<ChatState>((set, get) => {
     stop: async () => {
       const id = get().activeId;
       if (!id) return;
-      await api(`/conversations/${id}/stop`, { method: 'POST' });
+      try {
+        await api(`/conversations/${id}/stop`, { method: 'POST' });
+      } catch (err) {
+        // No active run server-side (restart / already finished): settle locally
+        // instead of leaving the UI stuck in running state.
+        if (err instanceof ApiError && err.status === 409) {
+          await settle(id);
+          return;
+        }
+        throw err;
+      }
     },
 
     resumeInterrupt: async (interruptId, decision, extra) => {

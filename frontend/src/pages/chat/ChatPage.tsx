@@ -269,7 +269,11 @@ export default function ChatPage() {
             onChange={setInput}
             onSubmit={handleSend}
             loading={busy}
-            onCancel={() => void stop()}
+            onCancel={() =>
+              void stop().catch((err) =>
+                message.error(err instanceof Error ? err.message : '停止失败'),
+              )
+            }
             onPasteFile={(file) => void uploadFile(file)}
             placeholder={
               runStatus === 'waiting_user'

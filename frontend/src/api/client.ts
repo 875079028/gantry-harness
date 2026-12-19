@@ -83,3 +83,27 @@ export async function api<T>(
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
+
+/** Authenticated file download: fetch as blob, then save via an object URL. */
+export async function download(path: string, filename: string, retry = true): Promise<void> {
+  const headers = new Headers();
+  if (tokens.access) headers.set('Authorization', `Bearer ${tokens.access}`);
+  const res = await fetch(`${BASE}${path}`, { headers });
+  if (res.status === 401 && retry && (await tryRefresh())) {
+    return download(path, filename, false);
+  }
+  if (!res.ok) {
+    if (res.status === 401) {
+      tokens.clear();
+      window.dispatchEvent(new Event('gantry:unauthorized'));
+    }
+    throw new ApiError(res.status, await parseError(res));
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}

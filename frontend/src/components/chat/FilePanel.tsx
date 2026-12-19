@@ -1,6 +1,7 @@
 import {
   CopyOutlined,
   DeleteOutlined,
+  DownloadOutlined,
   FileImageOutlined,
   FileOutlined,
   FileTextOutlined,
@@ -11,7 +12,7 @@ import {
 import { Button, Empty, Popconfirm, Tooltip, Tree, message } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import { useCallback, useEffect, useState, type Key } from 'react';
-import { api } from '../../api/client';
+import { api, download } from '../../api/client';
 
 interface FileEntry {
   name: string;
@@ -185,6 +186,21 @@ export default function FilePanel() {
               /
             </span>
           </Tooltip>
+          {!isRoot && !n.isDir && (
+            <Tooltip title="下载">
+              <DownloadOutlined
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void download(
+                    `/files/download?root=${n.root}&path=${encodeURIComponent(n.path)}`,
+                    n.title as string,
+                  ).catch((err) =>
+                    message.error(err instanceof Error ? err.message : '下载失败'),
+                  );
+                }}
+              />
+            </Tooltip>
+          )}
           {!isRoot && (
             <Popconfirm
               title={n.isDir ? '删除该目录及其全部内容？' : '删除该文件？'}
@@ -247,7 +263,7 @@ export default function FilePanel() {
           />
         )}
       </div>
-      <div className="file-panel-footer">悬停可复制名称与路径 · 删除图标可移除文件</div>
+      <div className="file-panel-footer">悬停可复制名称与路径 · 支持下载与删除</div>
     </div>
   );
 }

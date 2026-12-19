@@ -123,8 +123,8 @@ export interface Message {
   status: MessageStatus;
   usage_json: { input_tokens: number; output_tokens: number; total_tokens: number } | null;
   created_at: string;
-  /** Client-side only: error text for failed runs. */
-  error?: string;
+  /** Error text for failed runs (persisted server-side). */
+  error?: string | null;
 }
 
 export interface RunInfo {

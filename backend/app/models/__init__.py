@@ -134,6 +134,7 @@ class Message(Base):
     # Ordered block sequence; history replay renders exactly like live streaming.
     blocks_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default=MessageStatus.DONE)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
     usage_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 

@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.store.sqlite import AsyncSqliteStore
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.agent.factory import AgentFactory
 from app.agent.runs import RunManager
@@ -49,11 +49,22 @@ async def _mark_stale_runs() -> None:
             .where(Run.status.in_(RunStatus.ACTIVE))
             .values(status=RunStatus.ERROR, error="服务重启，运行中断", ended_at=now)
         )
-        await db.execute(
-            update(Message)
-            .where(Message.status == MessageStatus.RUNNING)
-            .values(status=MessageStatus.ERROR)
-        )
+        stale_msgs = (
+            await db.scalars(select(Message).where(Message.status == MessageStatus.RUNNING))
+        ).all()
+        for msg in stale_msgs:
+            blocks = [dict(b) for b in (msg.blocks_json or [])]
+            for block in blocks:
+                if block.get("type") in ("tool", "subagent") and block.get("status") == "running":
+                    block["status"] = "stopped"
+                elif block.get("type") == "interrupt" and not block.get("resolved"):
+                    # Pending approvals die with the process: invalidate the card
+                    # so the frontend hides its action buttons.
+                    block["resolved"] = True
+                    block["decision"] = "expired"
+            msg.blocks_json = blocks
+            msg.status = MessageStatus.ERROR
+            msg.error = "服务重启，回答已中断"
         await db.commit()
 
 

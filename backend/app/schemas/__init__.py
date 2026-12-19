@@ -148,6 +148,7 @@ class MessageOut(BaseModel):
     content: str
     blocks_json: list[dict[str, Any]] | None
     status: str
+    error: str | None = None
     usage_json: dict[str, Any] | None
     created_at: datetime
 

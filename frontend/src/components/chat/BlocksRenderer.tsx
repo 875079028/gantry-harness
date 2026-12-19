@@ -129,6 +129,7 @@ function InterruptCard({ block }: { block: Extract<Block, { type: 'interrupt' }>
     reject: '已拒绝',
     edit: '已修改参数',
     answer: '已回答',
+    expired: '已失效（服务重启）',
   };
 
   return (
@@ -137,7 +138,15 @@ function InterruptCard({ block }: { block: Extract<Block, { type: 'interrupt' }>
         {block.kind === 'user_input' ? <QuestionCircleOutlined /> : <SafetyOutlined />}
         {block.kind === 'user_input' ? '助手向你提问' : '操作审批'}
         {block.resolved && (
-          <Tag color={block.decision === 'reject' ? 'red' : 'green'}>
+          <Tag
+            color={
+              block.decision === 'reject'
+                ? 'red'
+                : block.decision === 'expired'
+                  ? 'default'
+                  : 'green'
+            }
+          >
             {decisionLabel[block.decision ?? ''] ?? block.decision}
           </Tag>
         )}
