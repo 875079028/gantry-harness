@@ -6,10 +6,12 @@ Paths are confined to the requesting user's directories.
 import asyncio
 import os
 import shutil
-import time
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 
+import psutil
+from cachetools import TTLCache, cached
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -61,18 +63,11 @@ def _root_dir(user_id: int, root: str) -> Path:
 
 
 def _memory_usage() -> MemoryUsage:
-    """System RAM usage from /proc/meminfo (used = total - available)."""
-    info: dict[str, int] = {}
-    for line in Path("/proc/meminfo").read_text().splitlines():
-        key, _, rest = line.partition(":")
-        fields = rest.split()
-        if fields:
-            info[key] = int(fields[0]) * 1024  # kB -> bytes
-    total = info.get("MemTotal", 0)
-    available = info.get("MemAvailable", info.get("MemFree", 0))
-    used = max(total - available, 0)
-    percent = round(used / total * 100, 1) if total else 0.0
-    return MemoryUsage(total=total, used=used, percent=percent)
+    """System RAM usage (used = total - available)."""
+    mem = psutil.virtual_memory()
+    return MemoryUsage(
+        total=mem.total, used=mem.total - mem.available, percent=mem.percent
+    )
 
 
 def _dir_size(base: Path) -> int:
@@ -96,27 +91,21 @@ def _dir_size(base: Path) -> int:
 
 
 # Walking the workspace is O(file count); cache per user so frequent polls
-# rescan at most once per TTL window.
+# rescan at most once per TTL window. Called from worker threads -> locked.
 _DISK_CACHE_TTL = 60.0
-_disk_cache: dict[int, tuple[float, DiskUsage]] = {}
 
 
+@cached(TTLCache(maxsize=256, ttl=_DISK_CACHE_TTL), lock=Lock())
 def _disk_usage(user_id: int) -> DiskUsage:
-    now = time.monotonic()
-    cached = _disk_cache.get(user_id)
-    if cached and now - cached[0] < _DISK_CACHE_TTL:
-        return cached[1]
     workspace = settings.workspace_dir(user_id)
     workspace.mkdir(parents=True, exist_ok=True)
     usage = shutil.disk_usage(workspace)
     used = _dir_size(workspace)
-    result = DiskUsage(
+    return DiskUsage(
         total=usage.total,
         used=used,
         percent=round(used / usage.total * 100, 1) if usage.total else 0.0,
     )
-    _disk_cache[user_id] = (now, result)
-    return result
 
 
 @router.get("/usage", response_model=UsageStats)

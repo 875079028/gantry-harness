@@ -16,6 +16,7 @@ import shutil
 import zipfile
 from pathlib import Path
 
+import frontmatter
 import yaml
 from fastapi import HTTPException, status
 
@@ -39,17 +40,14 @@ def enabled_view_dir() -> Path:
 
 def parse_skill_md(text: str) -> tuple[str | None, str]:
     """Extract (name, description) from SKILL.md YAML frontmatter."""
-    name, description = None, ""
-    if text.startswith("---"):
-        end = text.find("\n---", 3)
-        if end > 0:
-            try:
-                meta = yaml.safe_load(text[3:end]) or {}
-            except yaml.YAMLError:
-                meta = {}
-            if isinstance(meta, dict):
-                name = str(meta.get("name") or "").strip() or None
-                description = str(meta.get("description") or "").strip()
+    try:
+        meta = frontmatter.loads(text).metadata
+    except yaml.YAMLError:
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    name = str(meta.get("name") or "").strip() or None
+    description = str(meta.get("description") or "").strip()
     return name, description[:1024]
 
 
