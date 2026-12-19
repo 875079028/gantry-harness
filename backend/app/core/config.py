@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     # Max chars of a tool result pushed over SSE; full result stays in blocks_json.
     tool_result_preview_chars: int = 2000
 
+    # LangGraph super-step ceiling. deepagents' middleware chain (todos,
+    # summarization, HITL, ...) makes each tool round cost several steps, so
+    # the framework default of 25 is far too low for multi-step tasks.
+    recursion_limit: int = 100
+
     # Uploads: per-user isolated storage, injected into multimodal messages.
     max_image_mb: int = 10
     max_document_mb: int = 20

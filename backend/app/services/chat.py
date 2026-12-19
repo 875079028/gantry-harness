@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.events import EventTranslator
 from app.agent.runs import RunHandle, RunManager
+from app.core.config import settings
 from app.db import SessionLocal
 from app.models import (
     Conversation,
@@ -272,7 +273,10 @@ async def start_chat(
     manager.register(handle)
     handle.publish("run_started", {"message_id": assistant_msg.id})
 
-    graph_config = {"configurable": {"thread_id": thread_id(user.id, conv.id)}}
+    graph_config = {
+        "configurable": {"thread_id": thread_id(user.id, conv.id)},
+        "recursion_limit": settings.recursion_limit,
+    }
     message_content = build_message_content(user.id, content, attachment_dicts)
     # skills_metadata=None forces SkillsMiddleware to rescan /skills/ each run;
     # otherwise the empty list cached in this thread's checkpoint would survive
@@ -350,7 +354,10 @@ async def resume_run(
 
     model_config = await resolve_chat_model(db, conv)
     agent = await _get_agent(db, factory, user, conv, model_config)
-    graph_config = {"configurable": {"thread_id": thread_id(user.id, conv.id)}}
+    graph_config = {
+        "configurable": {"thread_id": thread_id(user.id, conv.id)},
+        "recursion_limit": settings.recursion_limit,
+    }
     handle.task = asyncio.create_task(
         _produce(handle, agent, Command(resume=resume_value), graph_config, translator)
     )
