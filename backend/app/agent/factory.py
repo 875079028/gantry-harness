@@ -9,7 +9,9 @@ Global capabilities (admin-managed):
 - enabled MCP servers contribute tools via langchain-mcp-adapters
 """
 
+import platform
 from collections import OrderedDict
+from datetime import datetime
 from fnmatch import fnmatchcase
 from typing import Any
 
@@ -21,7 +23,12 @@ from deepagents.backends import (
     StoreBackend,
 )
 from deepagents.middleware.summarization import create_summarization_tool_middleware
-from langchain.agents.middleware import InterruptOnConfig, TodoListMiddleware
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    InterruptOnConfig,
+    TodoListMiddleware,
+)
+from langchain_core.messages import SystemMessage
 from langchain_openai import ChatOpenAI
 
 from app.agent.tools import ask_user
@@ -34,7 +41,7 @@ from app.services.skills import enabled_view_dir
 SYSTEM_PROMPT = """你是 Gantry 平台上的智能助手，能够规划任务、调用工具、读写工作区文件并回答用户问题。
 
 行为准则：
-- 使用与用户相同的语言回答，回答简洁、准确。
+- 始终使用中文回复，回答简洁、准确。
 - 复杂任务先用 write_todos 制定计划，执行过程中及时更新任务状态。
 - 缺少关键信息或需要用户决策时，调用 ask_user 工具提问，不要自行假设。
 - 值得长期记住的用户偏好或重要结论，写入 /memories/AGENTS.md（跨会话记忆）。
@@ -44,7 +51,49 @@ SYSTEM_PROMPT = """你是 Gantry 平台上的智能助手，能够规划任务�
 - 删除文件（delete）、执行 shell 命令（execute）、写入长期记忆等敏感操作按平台安全设置可能需要用户审批，被拦截时等待批准，不要反复重试。
 - execute 工具在真实 shell 中执行命令，工作目录就是用户工作区的真实磁盘目录。
   注意：/workspace/、/uploads/ 等虚拟路径在 shell 命令中不存在，shell 里一律使用相对路径
-  （如 ls、cat note.txt）；文件读写工具则继续使用虚拟路径。"""
+  （如 ls、cat note.txt）；文件读写工具则继续使用虚拟路径。
+
+系统提示词末尾会自动附加「当前运行环境」信息（操作系统、当前时间），涉及时间的判断以其中的当前时间为准。"""
+
+
+def _os_description() -> str:
+    try:
+        name = platform.freedesktop_os_release().get("PRETTY_NAME")
+    except OSError:
+        name = None
+    return name or platform.platform()
+
+
+_OS_INFO = f"{_os_description()}（{platform.system()} {platform.release()}，{platform.machine()}）"
+
+
+class RuntimeContextMiddleware(AgentMiddleware):
+    """Append live runtime info (server OS, current time) to the system prompt.
+
+    Agents are cached per conversation, so the time must be injected at
+    wrap_model_call time instead of being baked into SYSTEM_PROMPT at build
+    time. Appending keeps the prompt sections added by other middleware.
+    """
+
+    def _with_context(self, request: Any) -> Any:
+        now = datetime.now().astimezone()
+        section = (
+            "当前运行环境（系统自动注入，每次调用实时刷新）：\n"
+            f"- 操作系统：{_OS_INFO}\n"
+            f"- 当前时间：{now.strftime('%Y-%m-%d %H:%M:%S')}"
+            f"（{now.tzname()}，UTC{now.strftime('%z')}）"
+        )
+        msg = request.system_message
+        blocks = list(msg.content_blocks) if msg else []
+        blocks.append({"type": "text", "text": f"\n\n{section}"})
+        return request.override(system_message=SystemMessage(content_blocks=blocks))
+
+    def wrap_model_call(self, request: Any, handler: Any) -> Any:
+        return handler(self._with_context(request))
+
+    async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+        return await handler(self._with_context(request))
+
 
 # Path-level write rules, first match wins; unmatched paths are allowed and
 # served by the default backend rooted at the user's workspace. Every rule
@@ -205,6 +254,7 @@ class AgentFactory:
             middleware=[
                 TodoListMiddleware(),
                 create_summarization_tool_middleware(model, backend),
+                RuntimeContextMiddleware(),
             ],
             memory=["/memories/AGENTS.md"],
             skills=["/skills/"] if skills_enabled else None,
