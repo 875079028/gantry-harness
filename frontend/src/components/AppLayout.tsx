@@ -102,8 +102,14 @@ export default function AppLayout() {
   };
 
   return (
-    <Layout style={{ height: '100vh' }}>
-      <Layout.Sider width={248} className="app-sider" theme="light">
+    <Layout className="app-shell">
+      <Layout.Sider
+        width={248}
+        breakpoint="lg"
+        collapsedWidth={0}
+        className="app-sider"
+        theme="light"
+      >
         <div className="brand">
           <img className="brand-mark" src={logo} alt="Gantry" />
           <span className="brand-name">Gantry</span>

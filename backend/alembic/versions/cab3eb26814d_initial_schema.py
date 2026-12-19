@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 509f0effee09
+Revision ID: cab3eb26814d
 Revises: 
-Create Date: 2026-12-18 23:27:35.671150
+Create Date: 2026-12-19 15:34:27.854988
 
 """
 from typing import Sequence, Union
@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = '509f0effee09'
+revision: str = 'cab3eb26814d'
 down_revision: Union[str, None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -31,6 +31,21 @@ def upgrade() -> None:
     with op.batch_alter_table('users', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_users_username'), ['username'], unique=True)
 
+    op.create_table('mcp_servers',
+    sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
+    sa.Column('name', sa.String(length=64), nullable=False),
+    sa.Column('transport', sa.String(length=32), nullable=False),
+    sa.Column('config_json', sa.JSON(), nullable=False),
+    sa.Column('enabled', sa.Boolean(), nullable=False),
+    sa.Column('created_by', sa.Integer(), nullable=False),
+    sa.Column('created_at', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.ForeignKeyConstraint(['created_by'], ['users.id'], ),
+    sa.PrimaryKeyConstraint('id')
+    )
+    with op.batch_alter_table('mcp_servers', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_mcp_servers_name'), ['name'], unique=True)
+
     op.create_table('model_configs',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
     sa.Column('kind', sa.String(length=16), nullable=False),
@@ -40,6 +55,11 @@ def upgrade() -> None:
     sa.Column('model_name', sa.String(length=128), nullable=False),
     sa.Column('params_json', sa.JSON(), nullable=False),
     sa.Column('embed_dim', sa.Integer(), nullable=True),
+    sa.Column('provider', sa.String(length=32), server_default='other', nullable=False),
+    sa.Column('input_modalities', sa.JSON(), nullable=True),
+    sa.Column('max_input_tokens', sa.Integer(), nullable=True),
+    sa.Column('max_output_tokens', sa.Integer(), nullable=True),
+    sa.Column('thinking', sa.String(length=16), server_default='default', nullable=False),
     sa.Column('is_default', sa.Boolean(), nullable=False),
     sa.Column('created_by', sa.Integer(), nullable=False),
     sa.Column('created_at', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
@@ -50,6 +70,20 @@ def upgrade() -> None:
     )
     with op.batch_alter_table('model_configs', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_model_configs_kind'), ['kind'], unique=False)
+
+    op.create_table('skills',
+    sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
+    sa.Column('name', sa.String(length=64), nullable=False),
+    sa.Column('description', sa.Text(), nullable=False),
+    sa.Column('enabled', sa.Boolean(), nullable=False),
+    sa.Column('created_by', sa.Integer(), nullable=False),
+    sa.Column('created_at', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
+    sa.ForeignKeyConstraint(['created_by'], ['users.id'], ),
+    sa.PrimaryKeyConstraint('id')
+    )
+    with op.batch_alter_table('skills', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_skills_name'), ['name'], unique=True)
 
     op.create_table('system_settings',
     sa.Column('key', sa.String(length=64), nullable=False),
@@ -64,7 +98,7 @@ def upgrade() -> None:
     sa.Column('user_id', sa.Integer(), nullable=False),
     sa.Column('title', sa.String(length=128), nullable=False),
     sa.Column('model_config_id', sa.Integer(), nullable=True),
-    sa.Column('kb_enabled', sa.Boolean(), nullable=False),
+    sa.Column('permission_mode', sa.String(length=16), server_default='ask', nullable=False),
     sa.Column('created_at', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
     sa.Column('last_message_at', sa.DateTime(), nullable=True),
     sa.ForeignKeyConstraint(['model_config_id'], ['model_configs.id'], ),
@@ -83,6 +117,7 @@ def upgrade() -> None:
     sa.Column('content', sa.Text(), nullable=False),
     sa.Column('blocks_json', sa.JSON(), nullable=True),
     sa.Column('status', sa.String(length=16), nullable=False),
+    sa.Column('error', sa.Text(), nullable=True),
     sa.Column('usage_json', sa.JSON(), nullable=True),
     sa.Column('created_at', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
     sa.ForeignKeyConstraint(['conversation_id'], ['conversations.id'], ondelete='CASCADE'),
@@ -130,10 +165,18 @@ def downgrade() -> None:
 
     op.drop_table('conversations')
     op.drop_table('system_settings')
+    with op.batch_alter_table('skills', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_skills_name'))
+
+    op.drop_table('skills')
     with op.batch_alter_table('model_configs', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_model_configs_kind'))
 
     op.drop_table('model_configs')
+    with op.batch_alter_table('mcp_servers', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_mcp_servers_name'))
+
+    op.drop_table('mcp_servers')
     with op.batch_alter_table('users', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_users_username'))
 

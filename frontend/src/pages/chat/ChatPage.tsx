@@ -2,6 +2,7 @@ import {
   CloseOutlined,
   FileImageOutlined,
   FileTextOutlined,
+  FolderOpenOutlined,
   LoadingOutlined,
   LockOutlined,
   PaperClipOutlined,
@@ -9,7 +10,7 @@ import {
   UnlockOutlined,
 } from '@ant-design/icons';
 import { Sender } from '@ant-design/x';
-import { Button, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
+import { Button, Drawer, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import BlocksRenderer from '../../components/chat/BlocksRenderer';
 import FilePanel from '../../components/chat/FilePanel';
@@ -20,6 +21,22 @@ import { useChat } from '../../stores/chat';
 const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp,.gif';
 const DOC_ACCEPT = '.pdf,.txt,.md,.docx';
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
+
+// Below this width the inline file panel would squeeze the chat column,
+// so it moves into a Drawer opened from the chat header.
+const NARROW_QUERY = '(max-width: 1100px)';
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mql = window.matchMedia(query);
+    const onChange = (e: MediaQueryListEvent) => setMatches(e.matches);
+    setMatches(mql.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, [query]);
+  return matches;
+}
 
 function FileChip({
   file,
@@ -98,6 +115,8 @@ export default function ChatPage() {
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<UploadedFile[]>([]);
   const [uploadingCount, setUploadingCount] = useState(0);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const narrow = useMediaQuery(NARROW_QUERY);
   const scrollRef = useRef<HTMLDivElement>(null);
   const busy = runStatus !== 'idle';
   const active = conversations.find((c) => c.id === activeId);
@@ -180,13 +199,22 @@ export default function ChatPage() {
 
   return (
     <div className="chat-page">
-      <FilePanel />
+      {!narrow && <FilePanel />}
       <div className="chat-main">
         <div className="chat-header">
           <span className="chat-header-title">{active?.title ?? '新对话'}</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             {runStatus === 'running' && <Tag color="processing">回答中</Tag>}
             {runStatus === 'waiting_user' && <Tag color="warning">等待你的回复</Tag>}
+            {narrow && (
+              <Tooltip title="文件空间">
+                <Button
+                  type="text"
+                  icon={<FolderOpenOutlined />}
+                  onClick={() => setFilesOpen(true)}
+                />
+              </Tooltip>
+            )}
             <Tooltip title={busy ? '回答进行中，不能切换模型' : '切换本会话使用的大模型'}>
               <Select
                 style={{ width: 200 }}
@@ -349,6 +377,19 @@ export default function ChatPage() {
           />
         </div>
       </div>
+      {narrow && (
+        <Drawer
+          rootClassName="file-panel-drawer"
+          placement="right"
+          width={340}
+          open={filesOpen}
+          onClose={() => setFilesOpen(false)}
+          closable={false}
+          styles={{ body: { padding: 0 } }}
+        >
+          <FilePanel />
+        </Drawer>
+      )}
     </div>
   );
 }
