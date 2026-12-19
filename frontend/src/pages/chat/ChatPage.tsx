@@ -6,7 +6,6 @@ import {
   LoadingOutlined,
   LockOutlined,
   PaperClipOutlined,
-  RobotOutlined,
   UnlockOutlined,
 } from '@ant-design/icons';
 import { Sender } from '@ant-design/x';
@@ -17,6 +16,7 @@ import FilePanel from '../../components/chat/FilePanel';
 import { api } from '../../api/client';
 import type { Message, PermissionMode, UploadedFile } from '../../api/types';
 import { useChat } from '../../stores/chat';
+import logo from '../../../logo.png';
 
 const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp,.gif';
 const DOC_ACCEPT = '.pdf,.txt,.md,.docx';
@@ -65,7 +65,7 @@ function AssistantMessage({ msg, live }: { msg: Message; live: boolean }) {
   return (
     <div className="msg-row msg-assistant">
       <div className="msg-avatar">
-        <RobotOutlined />
+        <img src={logo} alt="Gantry" style={{ width: '100%', height: '100%', borderRadius: 'inherit', objectFit: 'cover' }} />
       </div>
       <div className="msg-body">
         <BlocksRenderer blocks={blocks} live={live && msg.status === 'running'} />
@@ -248,8 +248,8 @@ export default function ChatPage() {
             </div>
           ) : !activeId || messages.length === 0 ? (
             <div className="chat-empty">
-              <div className="msg-avatar" style={{ width: 52, height: 52, fontSize: 24 }}>
-                <RobotOutlined />
+              <div className="msg-avatar" style={{ width: 52, height: 52 }}>
+                <img src={logo} alt="Gantry" style={{ width: '100%', height: '100%', borderRadius: 'inherit', objectFit: 'cover' }} />
               </div>
               <h2>有什么可以帮你？</h2>
               <span>支持任务规划 · 工具调用 · 长期记忆 · 人工审批</span>
