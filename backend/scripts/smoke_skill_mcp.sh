@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Smoke test: skill zip install/replace/toggle/delete + MCP CRUD/validation.
 set -e
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+BACKEND_DIR=$(dirname "$SCRIPT_DIR")
+DATA_DIR=${GANTRY_DATA_DIR:-$BACKEND_DIR/data}
 BASE=http://localhost:8000/api
 J='Content-Type: application/json'
 TOKEN=$(curl -s -X POST $BASE/auth/login -H "$J" -d '{"username":"admin","password":"admin123456"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
@@ -28,13 +31,13 @@ echo "--- same-name replace (expect v2 description):"
 curl -s -X POST $BASE/skills -H "$AUTH" -F "file=@/tmp/skill-v2.zip" | python3 -c 'import sys,json;print(json.load(sys.stdin)["description"])'
 SID=$(curl -s $BASE/skills -H "$AUTH" | python3 -c 'import sys,json;print(json.load(sys.stdin)[0]["id"])')
 echo "--- enabled view symlink:"
-ls -l /root/gantry/backend/data/skills-enabled/ | grep demo-skill | head -1
+ls -l "$DATA_DIR/skills-enabled/" | grep demo-skill | head -1
 echo "--- disable (expect view empty):"
 curl -s -o /dev/null -w '%{http_code}\n' -X PATCH "$BASE/skills/$SID?enabled=false" -H "$AUTH"
-ls /root/gantry/backend/data/skills-enabled/ | wc -l
+ls "$DATA_DIR/skills-enabled/" | wc -l
 echo "--- delete skill:"
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE $BASE/skills/$SID -H "$AUTH"
-test ! -d /root/gantry/backend/data/skills/demo-skill && echo "skill dir removed"
+test ! -d "$DATA_DIR/skills/demo-skill" && echo "skill dir removed"
 
 echo "--- MCP create streamable_http:"
 MID=$(curl -s -X POST $BASE/mcp-servers -H "$J" -H "$AUTH" -d '{"name":"demo-mcp","transport":"streamable_http","config_json":{"url":"http://localhost:9999/mcp"}}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')

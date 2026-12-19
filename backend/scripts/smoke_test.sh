@@ -2,6 +2,8 @@
 # End-to-end smoke test: SSE pipeline, model-switch lock, manual stop.
 # Uses an unroutable base_url so the model call hangs until stopped.
 set -e
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+BACKEND_DIR=$(dirname "$SCRIPT_DIR")
 BASE=http://localhost:8000/api
 J='Content-Type: application/json'
 
@@ -54,7 +56,7 @@ echo "--- cleanup"
 curl -s -o /dev/null -X DELETE $BASE/conversations/$CONV -H "$AUTH"
 curl -s -o /dev/null -X DELETE $BASE/model-configs/$CFG1 -H "$AUTH"
 curl -s -o /dev/null -X DELETE $BASE/model-configs/$CFG2 -H "$AUTH"
-cd /root/gantry/backend && .venv/bin/python -c "
+cd "$BACKEND_DIR" && .venv/bin/python -c "
 import sqlite3
 conn = sqlite3.connect('data/app.db')
 conn.execute(\"DELETE FROM users WHERE username='smokeuser'\")

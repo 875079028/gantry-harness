@@ -1,6 +1,12 @@
-# Gantry
+# Gantry Harness
 
-基于 **deepagents** 的 Agent Harness 平台：多用户隔离的流式对话（思考/工具调用/规划/人工审批全状态展示）、多模态文件上传（图片直接视觉理解、文档自动提取注入）、跨会话长期记忆、Skill（zip 安装）与 MCP 服务管理、大模型与 Embedding 模型配置管理。知识库 / 定时任务菜单已预留，后续版本实现。
+最小最精简的Harness平台：
+- 多用户隔离的流式对话（思考/工具调用/规划/人工审批全状态展示）
+- 多模态文件上传（图片直接视觉理解、文档自动提取注入）
+- 跨会话长期记忆
+- Skill（zip 安装）与 MCP 服务管理
+- 大模型与 Embedding 模型配置管理。
+- 知识库 / 定时任务菜单已预留，后续版本实现。
 
 ![图片说明](docs/demo.png)
 
@@ -45,24 +51,15 @@ gantry/
 
 ## 环境要求
 
-- Python **3.11+**（本机为 3.13）
-- Node.js **18+**（开发环境为 Node 22，见下方说明）
-
-### 本机 Node 22
-
-```bash
-export PATH=/root/gantry/.conda/node/bin:$PATH
-node --version   # v22.x
-```
-
-> 每次新开终端执行前端命令前，先执行上面的 export；或将其加入 `~/.bashrc`。
+- Python **3.11+**
+- Node.js **18+**（推荐 20+，可用 [nvm](https://github.com/nvm-sh/nvm) 安装管理）
 
 ## 后端安装与运行
 
 ```bash
-cd /root/gantry/backend
+cd backend
 
-# 1. 虚拟环境（已创建可跳过）
+# 1. 创建虚拟环境
 python3 -m venv .venv
 
 # 2. 安装依赖
@@ -94,8 +91,7 @@ python3 -m venv .venv
 ## 前端安装与运行
 
 ```bash
-export PATH=/root/gantry/.conda/node/bin:$PATH
-cd /root/gantry/frontend
+cd frontend
 
 # 1. 安装依赖
 npm install
@@ -123,7 +119,7 @@ Nginx 要点：
 
 ```nginx
 location / {
-    root /root/gantry/frontend/dist;
+    root /path/to/gantry/frontend/dist;   # 改为实际部署路径
     try_files $uri $uri/ /index.html;
 }
 location /api/ {
