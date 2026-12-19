@@ -29,6 +29,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../stores/auth';
 import { useChat } from '../stores/chat';
+import logo from '../../logo.png';
 
 const MENU_ITEMS = [
   { key: '/chat', icon: <PlusOutlined />, label: '新建对话' },
@@ -104,7 +105,7 @@ export default function AppLayout() {
     <Layout style={{ height: '100vh' }}>
       <Layout.Sider width={248} className="app-sider" theme="light">
         <div className="brand">
-          <div className="brand-mark">G</div>
+          <img className="brand-mark" src={logo} alt="Gantry" />
           <span className="brand-name">Gantry</span>
         </div>
         <Menu

@@ -1,4 +1,7 @@
-# Gantry Harness
+<div align="center">
+  <img src="frontend/logo.png" alt="Gantry" width="120" />
+  <h1>Gantry Harness</h1>
+</div>
 
 最小最精简非AI开发的轻量级Harness平台：
 - 多用户隔离的流式对话（思考/工具调用/规划/人工审批全状态展示）
