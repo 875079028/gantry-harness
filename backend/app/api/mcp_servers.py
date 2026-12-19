@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user, require_admin
 from app.db import get_db
-from app.models import McpServer, User
+from app.models import McpServer, Role, User
 from app.schemas import (
     McpServerCreate,
     McpServerOut,
@@ -32,11 +32,28 @@ async def _get_or_404(db: AsyncSession, server_id: int) -> McpServer:
     return server
 
 
+def _masked_config(config: dict) -> dict:
+    """env / headers often carry credentials; hide their values from members."""
+    out = dict(config)
+    for key in ("env", "headers"):
+        if isinstance(out.get(key), dict):
+            out[key] = {k: "****" for k in out[key]}
+    return out
+
+
 @router.get("", response_model=list[McpServerOut])
 async def list_servers(
-    db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)
+    db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
 ):
-    return (await db.scalars(select(McpServer).order_by(McpServer.name))).all()
+    servers = (await db.scalars(select(McpServer).order_by(McpServer.name))).all()
+    if user.role == Role.ADMIN:
+        return servers
+    out = []
+    for server in servers:
+        item = McpServerOut.model_validate(server)
+        item.config_json = _masked_config(server.config_json)
+        out.append(item)
+    return out
 
 
 @router.post("", response_model=McpServerOut, status_code=201)

@@ -9,7 +9,6 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
-from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -36,6 +35,7 @@ from app.models import (
 )
 from app.schemas import AttachmentRef, ResumeRequest
 from app.services.files import build_message_content
+from app.services.scheduling import utcnow
 from app.services.settings import get_setting
 
 log = logging.getLogger(__name__)
@@ -49,10 +49,6 @@ _MSG_STATUS = {
 
 def thread_id(user_id: int, conversation_id: int) -> str:
     return f"{user_id}:{conversation_id}"
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 async def resolve_chat_model(db: AsyncSession, conv: Conversation) -> ModelConfig:
@@ -126,12 +122,12 @@ def _make_finalize(handle: RunHandle, translator: EventTranslator):
             await db.execute(
                 update(Run)
                 .where(Run.id == handle.run_id)
-                .values(status=status_value, error=error, ended_at=_now())
+                .values(status=status_value, error=error, ended_at=utcnow())
             )
             await db.execute(
                 update(Conversation)
                 .where(Conversation.id == handle.conversation_id)
-                .values(last_message_at=_now())
+                .values(last_message_at=utcnow())
             )
             await db.commit()
         terminal = {
@@ -221,82 +217,90 @@ async def start_chat(
 ) -> RunHandle:
     """permission_mode overrides the conversation's mode for this run only
     (scheduled tasks fire unattended and default to allow_all)."""
-    if manager.get_active(conv.id) is not None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "当前对话正在回答中")
-    model_config = await resolve_chat_model(db, conv)
-    # Gate image input by the model's declared modalities (None = text+image).
-    modalities = model_config.input_modalities or ["text", "image"]
-    if "image" not in modalities and any(
-        a.kind == "image" for a in attachments or []
-    ):
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"当前模型「{model_config.name}」不支持图片输入，请移除图片或更换模型",
+    # Serialize with resume / other starts: the active-check and register must
+    # not be separated by awaits, or concurrent sends leave orphan messages.
+    async with manager.lock(conv.id):
+        if manager.get_active(conv.id) is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "当前对话正在回答中")
+        model_config = await resolve_chat_model(db, conv)
+        # Gate image input by the model's declared modalities (None = text+image).
+        modalities = model_config.input_modalities or ["text", "image"]
+        if "image" not in modalities and any(
+            a.kind == "image" for a in attachments or []
+        ):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"当前模型「{model_config.name}」不支持图片输入，请移除图片或更换模型",
+            )
+        agent = await _get_agent(db, factory, user, conv, model_config, permission_mode)
+
+        attachment_dicts = [a.model_dump() for a in (attachments or [])]
+        # Heavy IO (PDF/docx extraction, image base64) off the event loop.
+        message_content = await asyncio.to_thread(
+            build_message_content, user.id, content, attachment_dicts
         )
-    agent = await _get_agent(db, factory, user, conv, model_config, permission_mode)
+        seq = await _next_seq(db, conv.id)
+        user_msg = Message(
+            conversation_id=conv.id,
+            user_id=user.id,
+            seq=seq,
+            role=MessageRole.USER,
+            content=content,
+            blocks_json=(
+                [{"type": "attachments", "files": attachment_dicts}]
+                if attachment_dicts
+                else None
+            ),
+            status=MessageStatus.DONE,
+        )
+        assistant_msg = Message(
+            conversation_id=conv.id,
+            user_id=user.id,
+            seq=seq + 1,
+            role=MessageRole.ASSISTANT,
+            content="",
+            blocks_json=[],
+            status=MessageStatus.RUNNING,
+        )
+        db.add_all([user_msg, assistant_msg])
+        if conv.title == "新对话":
+            conv.title = content.strip().replace("\n", " ")[:24] or "新对话"
+        conv.last_message_at = utcnow()
+        await db.flush()
+        run = Run(
+            conversation_id=conv.id,
+            user_id=user.id,
+            message_id=assistant_msg.id,
+            status=RunStatus.RUNNING,
+        )
+        db.add(run)
+        await db.commit()
 
-    attachment_dicts = [a.model_dump() for a in (attachments or [])]
-    seq = await _next_seq(db, conv.id)
-    user_msg = Message(
-        conversation_id=conv.id,
-        user_id=user.id,
-        seq=seq,
-        role=MessageRole.USER,
-        content=content,
-        blocks_json=(
-            [{"type": "attachments", "files": attachment_dicts}]
-            if attachment_dicts
-            else None
-        ),
-        status=MessageStatus.DONE,
-    )
-    assistant_msg = Message(
-        conversation_id=conv.id,
-        user_id=user.id,
-        seq=seq + 1,
-        role=MessageRole.ASSISTANT,
-        content="",
-        blocks_json=[],
-        status=MessageStatus.RUNNING,
-    )
-    db.add_all([user_msg, assistant_msg])
-    if conv.title == "新对话":
-        conv.title = content.strip().replace("\n", " ")[:24] or "新对话"
-    conv.last_message_at = _now()
-    await db.flush()
-    run = Run(
-        conversation_id=conv.id,
-        user_id=user.id,
-        message_id=assistant_msg.id,
-        status=RunStatus.RUNNING,
-    )
-    db.add(run)
-    await db.commit()
+        translator = EventTranslator()
+        handle = RunHandle(
+            run_id=run.id, conversation_id=conv.id, message_id=assistant_msg.id
+        )
+        handle.finalize = _make_finalize(handle, translator)
+        manager.register(handle)
+        handle.publish("run_started", {"message_id": assistant_msg.id})
 
-    translator = EventTranslator()
-    handle = RunHandle(
-        run_id=run.id, conversation_id=conv.id, message_id=assistant_msg.id
-    )
-    handle.finalize = _make_finalize(handle, translator)
-    manager.register(handle)
-    handle.publish("run_started", {"message_id": assistant_msg.id})
-
-    graph_config = {
-        "configurable": {"thread_id": thread_id(user.id, conv.id)},
-        "recursion_limit": settings.recursion_limit,
-    }
-    message_content = build_message_content(user.id, content, attachment_dicts)
-    # skills_metadata=None forces SkillsMiddleware to rescan /skills/ each run;
-    # otherwise the empty list cached in this thread's checkpoint would survive
-    # skill installs/enable toggles for the whole conversation.
-    graph_input = {
-        "messages": [{"role": "user", "content": message_content}],
-        "skills_metadata": None,
-    }
-    handle.task = asyncio.create_task(
-        _produce(handle, agent, graph_input, graph_config, translator)
-    )
-    return handle
+        graph_config = {
+            "configurable": {"thread_id": thread_id(user.id, conv.id)},
+            "recursion_limit": settings.recursion_limit,
+        }
+        # skills_metadata=None forces SkillsMiddleware to rescan /skills/ each run;
+        # otherwise the empty list cached in this thread's checkpoint would survive
+        # skill installs/enable toggles for the whole conversation.
+        graph_input = {
+            "messages": [{"role": "user", "content": message_content}],
+            "skills_metadata": None,
+        }
+        # No awaits between register and task assignment: stop() never sees
+        # a running handle without a live task here.
+        handle.task = asyncio.create_task(
+            _produce(handle, agent, graph_input, graph_config, translator)
+        )
+        return handle
 
 
 async def resume_run(
@@ -307,69 +311,76 @@ async def resume_run(
     conv: Conversation,
     body: ResumeRequest,
 ) -> RunHandle:
-    handle = manager.get_active(conv.id)
-    if handle is None or handle.status != RunStatus.WAITING_USER:
-        raise HTTPException(status.HTTP_409_CONFLICT, "当前没有等待回答的请求")
-    payload = handle.pending_interrupts.get(body.interrupt_id)
-    if payload is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "审批请求不存在或已处理")
+    async with manager.lock(conv.id):
+        handle = manager.get_active(conv.id)
+        if handle is None or handle.status != RunStatus.WAITING_USER:
+            raise HTTPException(status.HTTP_409_CONFLICT, "当前没有等待回答的请求")
+        # The old task is done; clear it so stop() during the rebuild window
+        # finalizes directly instead of "cancelling" a finished task.
+        handle.task = None
+        payload = handle.pending_interrupts.get(body.interrupt_id)
+        if payload is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "审批请求不存在或已处理")
 
-    if payload["kind"] == "user_input":
-        resume_value: Any = body.answer or ""
-    else:
-        requests = payload.get("requests", [])
-        if body.decision == "approve":
-            decision: dict = {"type": "approve"}
-        elif body.decision == "edit":
-            decision = {
-                "type": "edit",
-                "edited_action": {
-                    "name": requests[0]["tool_name"] if requests else "",
-                    "args": body.edited_args or {},
-                },
-            }
+        if payload["kind"] == "user_input":
+            resume_value: Any = body.answer or ""
         else:
-            decision = {"type": "reject", "message": body.answer or "用户拒绝了该操作"}
-        decisions = [decision] * max(len(requests), 1)
-        # per_call mode answers a single Decision; batched mode wraps in HITLResponse.
-        resume_value = (
-            decisions[0] if payload.get("per_call") else {"decisions": decisions}
-        )
+            requests = payload.get("requests", [])
+            if body.decision == "approve":
+                decision: dict = {"type": "approve"}
+            elif body.decision == "edit":
+                decision = {
+                    "type": "edit",
+                    "edited_action": {
+                        "name": requests[0]["tool_name"] if requests else "",
+                        "args": body.edited_args or {},
+                    },
+                }
+            else:
+                decision = {"type": "reject", "message": body.answer or "用户拒绝了该操作"}
+            decisions = [decision] * max(len(requests), 1)
+            # per_call mode answers a single Decision; batched mode wraps in HITLResponse.
+            resume_value = (
+                decisions[0] if payload.get("per_call") else {"decisions": decisions}
+            )
 
-    message = await db.get(Message, handle.message_id)
-    translator = EventTranslator(message.blocks_json if message else [])
-    translator.resolve_interrupt(
-        body.interrupt_id, body.decision, body.answer
-    )
-    # Finalize must persist THIS segment's translator, not the start_chat one.
-    handle.finalize = _make_finalize(handle, translator)
-    handle.pending_interrupts.clear()
-    handle.status = RunStatus.RUNNING
-    handle.publish(
-        "interrupt_resolved",
-        {
-            "interrupt_id": body.interrupt_id,
-            "decision": body.decision,
-            # Carried so buffer replay can rebuild the resolved card's answer.
-            "answer": body.answer,
-        },
-    )
-    async with SessionLocal() as db2:
-        await db2.execute(
-            update(Run).where(Run.id == handle.run_id).values(status=RunStatus.RUNNING)
+        message = await db.get(Message, handle.message_id)
+        translator = EventTranslator(message.blocks_json if message else [])
+        translator.resolve_interrupt(
+            body.interrupt_id, body.decision, body.answer
         )
-        await db2.commit()
+        # Finalize must persist THIS segment's translator, not the start_chat one.
+        handle.finalize = _make_finalize(handle, translator)
+        handle.pending_interrupts.clear()
+        handle.status = RunStatus.RUNNING
+        handle.publish(
+            "interrupt_resolved",
+            {
+                "interrupt_id": body.interrupt_id,
+                "decision": body.decision,
+                # Carried so buffer replay can rebuild the resolved card's answer.
+                "answer": body.answer,
+            },
+        )
+        async with SessionLocal() as db2:
+            await db2.execute(
+                update(Run).where(Run.id == handle.run_id).values(status=RunStatus.RUNNING)
+            )
+            await db2.commit()
 
-    model_config = await resolve_chat_model(db, conv)
-    agent = await _get_agent(db, factory, user, conv, model_config)
-    graph_config = {
-        "configurable": {"thread_id": thread_id(user.id, conv.id)},
-        "recursion_limit": settings.recursion_limit,
-    }
-    handle.task = asyncio.create_task(
-        _produce(handle, agent, Command(resume=resume_value), graph_config, translator)
-    )
-    return handle
+        model_config = await resolve_chat_model(db, conv)
+        agent = await _get_agent(db, factory, user, conv, model_config)
+        if not handle.active:
+            # stop() finalized the run while the agent was being rebuilt.
+            raise HTTPException(status.HTTP_409_CONFLICT, "回答已停止")
+        graph_config = {
+            "configurable": {"thread_id": thread_id(user.id, conv.id)},
+            "recursion_limit": settings.recursion_limit,
+        }
+        handle.task = asyncio.create_task(
+            _produce(handle, agent, Command(resume=resume_value), graph_config, translator)
+        )
+        return handle
 
 
 async def sse_events(handle: RunHandle) -> AsyncIterator[str]:

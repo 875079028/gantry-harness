@@ -1,5 +1,7 @@
 """Skill management: zip install (replace on same name), toggle, delete."""
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +23,8 @@ async def _sync_view(db: AsyncSession) -> None:
     names = (
         await db.scalars(select(Skill.name).where(Skill.enabled.is_(True)))
     ).all()
-    sync_enabled_view(list(names))
+    # copytree/rmtree are blocking IO; keep the event loop free.
+    await asyncio.to_thread(sync_enabled_view, list(names))
 
 
 @router.get("", response_model=list[SkillOut])
@@ -40,7 +43,9 @@ async def upload_skill(
 ):
     if not (file.filename or "").lower().endswith(".zip"):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "请上传 .zip 压缩包")
-    name, description = install_skill_zip(file.filename or "skill.zip", await file.read())
+    name, description = await asyncio.to_thread(
+        install_skill_zip, file.filename or "skill.zip", await file.read()
+    )
 
     skill = await db.scalar(select(Skill).where(Skill.name == name))
     if skill is None:
@@ -84,7 +89,7 @@ async def delete_skill(
     skill = await db.get(Skill, skill_id)
     if skill is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Skill 不存在")
-    remove_skill_files(skill.name)
+    await asyncio.to_thread(remove_skill_files, skill.name)
     await db.delete(skill)
     await db.commit()
     await _sync_view(db)

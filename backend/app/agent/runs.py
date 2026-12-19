@@ -6,11 +6,16 @@ run -- only the explicit stop endpoint does.
 """
 
 import asyncio
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from app.models import RunStatus
+from app.services.scheduling import utcnow
+
+log = logging.getLogger(__name__)
 
 FinalizeFn = Callable[[str, str | None], Awaitable[None]]
 
@@ -19,6 +24,7 @@ _TERMINAL_STATUS = {
     "run_stopped": RunStatus.STOPPED,
     "run_error": RunStatus.ERROR,
 }
+_TERMINAL_EVENT = {status: event for event, status in _TERMINAL_STATUS.items()}
 
 
 @dataclass
@@ -32,6 +38,10 @@ class RunHandle:
     buffer: list[dict] = field(default_factory=list)
     subscribers: set[asyncio.Queue] = field(default_factory=set)
     pending_interrupts: dict[str, dict] = field(default_factory=dict)
+    started_at: datetime = field(default_factory=utcnow)
+    ended_at: datetime | None = None
+    error: str | None = None
+    finished_at: float | None = None  # monotonic clock, for retention pruning
     _seq: int = 0
     _finalized: bool = False
 
@@ -53,6 +63,8 @@ class RunHandle:
             queue.put_nowait(event)
         if event_type in _TERMINAL_STATUS:
             self.status = _TERMINAL_STATUS[event_type]
+            self.ended_at = utcnow()
+            self.finished_at = time.monotonic()
             self._close_subscribers()
 
     def _close_subscribers(self) -> None:
@@ -78,13 +90,35 @@ class RunHandle:
         if self._finalized:
             return
         self._finalized = True
-        if self.finalize is not None:
+        self.error = error
+        if self.finalize is None:
+            return
+        try:
             await self.finalize(status, error)
+        except Exception:  # noqa: BLE001 - persistence failure must not lock the run
+            log.exception("run finalize failed (run=%s)", self.run_id)
+            # Still emit the terminal event so subscribers close and the
+            # conversation accepts new runs; restart sweeps the DB record.
+            payload = (
+                {"message": error or "运行失败"} if status == RunStatus.ERROR else {}
+            )
+            self.publish(_TERMINAL_EVENT[status], payload)
 
 
 class RunManager:
-    def __init__(self) -> None:
+    """Terminal handles linger for a grace period (late SSE subscribers,
+    run-status polling), then are pruned so buffers don't accumulate."""
+
+    def __init__(self, retention_seconds: float = 300.0) -> None:
         self._runs: dict[int, RunHandle] = {}
+        self._locks: dict[int, asyncio.Lock] = {}
+        self._retention = retention_seconds
+
+    def lock(self, conversation_id: int) -> asyncio.Lock:
+        """Serializes start/resume so check-then-register stays atomic."""
+        if conversation_id not in self._locks:
+            self._locks[conversation_id] = asyncio.Lock()
+        return self._locks[conversation_id]
 
     def get(self, conversation_id: int) -> RunHandle | None:
         return self._runs.get(conversation_id)
@@ -96,16 +130,36 @@ class RunManager:
     def register(self, handle: RunHandle) -> None:
         if self.get_active(handle.conversation_id) is not None:
             raise RuntimeError("conversation already has an active run")
+        self._prune()
         self._runs[handle.conversation_id] = handle
+
+    def discard(self, conversation_id: int) -> None:
+        """Drop a handle immediately (its conversation was deleted)."""
+        self._runs.pop(conversation_id, None)
+
+    def _prune(self) -> None:
+        now = time.monotonic()
+        stale = [
+            cid
+            for cid, handle in self._runs.items()
+            if handle.finished_at is not None
+            and now - handle.finished_at > self._retention
+        ]
+        for cid in stale:
+            del self._runs[cid]
+            lock = self._locks.get(cid)
+            if lock is not None and not lock.locked():
+                del self._locks[cid]
 
     async def stop(self, conversation_id: int) -> bool:
         handle = self.get_active(conversation_id)
         if handle is None:
             return False
-        if handle.status == RunStatus.WAITING_USER:
-            # Paused on an interrupt: no task to cancel, finalize directly.
+        if handle.status == RunStatus.WAITING_USER or handle.task is None:
+            # Paused on an interrupt, or resume is rebuilding the task:
+            # no live task to cancel, finalize directly.
             await handle.finish(RunStatus.STOPPED)
             return True
-        if handle.task is not None and not handle.task.done():
+        if not handle.task.done():
             handle.task.cancel()
         return True

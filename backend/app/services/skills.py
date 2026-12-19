@@ -24,6 +24,7 @@ from app.core.config import settings
 
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MAX_ZIP_MB = 20
+MAX_UNZIP_MB = 100  # zip-bomb guard: cap the declared uncompressed total
 
 
 def skills_dir() -> Path:
@@ -63,6 +64,11 @@ def install_skill_zip(filename: str, data: bytes) -> tuple[str, str]:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "不是有效的 zip 压缩包")
 
     with zf:
+        if sum(i.file_size for i in zf.infolist()) > MAX_UNZIP_MB * 1024 * 1024:
+            raise HTTPException(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                f"解压后体积超过 {MAX_UNZIP_MB}MB 限制",
+            )
         entries = [n for n in zf.namelist() if not n.startswith("__MACOSX")]
         candidates = [
             n for n in entries if n.rsplit("/", 1)[-1] == "SKILL.md" and n.count("/") <= 1

@@ -50,18 +50,20 @@ async def _tools_from_connection(name: str, transport: str, config: dict) -> lis
 
 
 async def load_enabled_tools(servers: list[McpServer]) -> list:
-    """Load tools from enabled servers; a broken server never blocks chat."""
-    tools: list = []
-    for server in servers:
+    """Load tools from enabled servers concurrently; a broken server never
+    blocks chat, and slow servers don't stack their connect timeouts."""
+
+    async def _load(server: McpServer) -> list:
         try:
-            tools.extend(
-                await _tools_from_connection(
-                    server.name, server.transport, server.config_json
-                )
+            return await _tools_from_connection(
+                server.name, server.transport, server.config_json
             )
         except Exception as exc:  # noqa: BLE001 - degrade gracefully per server
             log.warning("MCP server '%s' unavailable: %s", server.name, exc)
-    return tools
+            return []
+
+    groups = await asyncio.gather(*(_load(s) for s in servers))
+    return [tool for group in groups for tool in group]
 
 
 async def test_connection(transport: str, config: dict) -> McpTestResult:

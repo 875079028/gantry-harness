@@ -1,7 +1,5 @@
 """Conversation / message CRUD + chat SSE / stop / resume endpoints."""
 
-from datetime import datetime, timezone
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select
@@ -165,6 +163,7 @@ async def delete_conversation(
     await db.execute(delete(ScheduledTask).where(ScheduledTask.conversation_id == conv.id))
     await db.delete(conv)
     await db.commit()
+    request.app.state.run_manager.discard(conv.id)
     # Best-effort cleanup of the LangGraph thread.
     checkpointer = request.app.state.checkpointer
     deleter = getattr(checkpointer, "adelete_thread", None)
@@ -206,9 +205,9 @@ async def get_run_status(
             conversation_id=conversation_id,
             message_id=handle.message_id,
             status=handle.status,
-            error=None,
-            started_at=datetime.now(timezone.utc),
-            ended_at=None,
+            error=handle.error,
+            started_at=handle.started_at,
+            ended_at=handle.ended_at,
         )
     return await db.scalar(
         select(Run)

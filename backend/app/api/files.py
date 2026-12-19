@@ -172,6 +172,6 @@ async def delete_entry(
     if not target.exists():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "文件不存在")
     if target.is_dir():
-        shutil.rmtree(target)
+        await asyncio.to_thread(shutil.rmtree, target)
     else:
-        target.unlink()
+        await asyncio.to_thread(target.unlink)

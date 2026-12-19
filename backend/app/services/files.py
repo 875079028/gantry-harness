@@ -5,6 +5,7 @@ Documents are text-extracted and injected as text (provider-agnostic), while
 the original file stays readable by the agent under /uploads/.
 """
 
+import asyncio
 import base64
 import uuid
 from pathlib import Path
@@ -41,18 +42,26 @@ async def save_upload(user_id: int, upload: UploadFile) -> dict:
         )
     kind = file_kind(ext)
     limit_mb = settings.max_image_mb if kind == "image" else settings.max_document_mb
-    data = await upload.read()
-    if len(data) > limit_mb * 1024 * 1024:
-        raise HTTPException(
-            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"文件超过 {limit_mb}MB 限制"
-        )
+    # Stream in chunks and abort as soon as the limit is crossed, instead of
+    # buffering an arbitrarily large body before the size check.
+    limit = limit_mb * 1024 * 1024
+    chunks: list[bytes] = []
+    size = 0
+    while chunk := await upload.read(1024 * 1024):
+        size += len(chunk)
+        if size > limit:
+            raise HTTPException(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"文件超过 {limit_mb}MB 限制"
+            )
+        chunks.append(chunk)
+    data = b"".join(chunks)
     if not data:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "文件为空")
 
     directory = settings.uploads_dir(user_id)
     directory.mkdir(parents=True, exist_ok=True)
     file_id = f"{uuid.uuid4().hex}{ext}"
-    (directory / file_id).write_bytes(data)
+    await asyncio.to_thread((directory / file_id).write_bytes, data)
     return {
         "id": file_id,
         "name": original,

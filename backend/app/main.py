@@ -3,7 +3,6 @@
 import asyncio
 import logging
 from contextlib import AsyncExitStack, asynccontextmanager
-from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,6 +27,7 @@ from app.core.config import BACKEND_DIR, settings
 from app.db import SessionLocal
 from app.models import Message, MessageStatus, Run, RunStatus
 from app.services.scheduler import TaskScheduler
+from app.services.scheduling import utcnow
 from app.services.seed import ensure_default_admin
 
 logging.basicConfig(level=logging.INFO)
@@ -44,7 +44,7 @@ def _run_migrations() -> None:
 
 async def _mark_stale_runs() -> None:
     """In-process tasks do not survive restarts; close their DB records."""
-    now = datetime.now(timezone.utc)
+    now = utcnow()
     async with SessionLocal() as db:
         await db.execute(
             update(Run)

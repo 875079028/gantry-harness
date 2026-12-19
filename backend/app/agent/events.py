@@ -287,7 +287,21 @@ class EventTranslator:
             if per_call:
                 payload["per_call"] = True
         self._close_streams()
-        self._new_block("interrupt", **payload, resolved=False, decision=None)
+        # Upsert by interrupt_id: an interrupt still pending after a partial
+        # resume must not append a duplicate block to the persisted history.
+        block = next(
+            (
+                b
+                for b in self.blocks
+                if b["type"] == "interrupt" and b.get("interrupt_id") == interrupt_id
+            ),
+            None,
+        )
+        if block is None:
+            self._new_block("interrupt", **payload, resolved=False, decision=None)
+        else:
+            block.update(payload, resolved=False, decision=None)
+            block.pop("answer", None)
         return payload
 
     @staticmethod
