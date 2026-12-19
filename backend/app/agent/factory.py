@@ -12,13 +12,15 @@ Global capabilities (admin-managed):
 from collections import OrderedDict
 from typing import Any
 
-from deepagents import create_deep_agent
+from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import (
     CompositeBackend,
     FilesystemBackend,
     LocalShellBackend,
     StoreBackend,
 )
+from deepagents.middleware.summarization import create_summarization_tool_middleware
+from langchain.agents.middleware import TodoListMiddleware
 from langchain_openai import ChatOpenAI
 
 from app.agent.tools import ask_user
@@ -34,15 +36,32 @@ SYSTEM_PROMPT = """你是 Gantry 平台上的智能助手，能够规划任务�
 - 使用与用户相同的语言回答，回答简洁、准确。
 - 复杂任务先用 write_todos 制定计划，执行过程中及时更新任务状态。
 - 缺少关键信息或需要用户决策时，调用 ask_user 工具提问，不要自行假设。
-- 值得长期记住的用户偏好或重要结论，写入 /memories/AGENTS.md（跨会话记忆）。
-- 工作文件一律放在 /workspace/ 目录下。
-- 用户上传的原始文件在 /uploads/ 目录，可用 read_file 回读；图片与文档内容已随消息提供，无需重复读取。
+- 值得长期记住的用户偏好或重要结论，写入 /memories/AGENTS.md（跨会话记忆，写入需用户审批）。
+- 工作文件一律放在 /workspace/ 目录下，在其中读写文件无需审批。
+- 用户上传的原始文件在 /uploads/ 目录（只读），可用 read_file 回读；图片与文档内容已随消息提供，无需重复读取。
+- /skills/ 是只读技能目录，不要尝试修改其中的文件。
+- 删除文件（delete）与执行 shell 命令（execute）需要用户审批。
 - execute 工具在真实 shell 中执行命令，工作目录就是用户工作区的真实磁盘目录。
   注意：/workspace/、/uploads/ 等虚拟路径在 shell 命令中不存在，shell 里一律使用相对路径
   （如 ls、cat note.txt）；文件读写工具则继续使用虚拟路径。"""
 
-# Sensitive mutations and shell commands pause for human approval (HITL interrupt).
-INTERRUPT_ON = {"write_file": True, "edit_file": True, "execute": True}
+# Path-level write rules, first match wins; unmatched paths are allowed and
+# served by the default backend rooted at the user's workspace. Every rule
+# must stay inside a CompositeBackend route prefix: with a shell-capable
+# default backend, deepagents rejects rules that span the default namespace.
+PERMISSIONS = [
+    FilesystemPermission(
+        operations=["write"], paths=["/uploads/**", "/skills/**"], mode="deny"
+    ),
+    FilesystemPermission(
+        operations=["write"], paths=["/memories/**"], mode="interrupt"
+    ),
+]
+
+# Shell commands and file deletion always pause for human approval (HITL
+# interrupt). write_file / edit_file interrupts are generated from PERMISSIONS
+# (only /memories/ writes); user entries below win per tool name.
+INTERRUPT_ON = {"execute": True, "delete": True}
 
 
 class AgentFactory:
@@ -130,10 +149,17 @@ class AgentFactory:
             model=model,
             tools=tools,
             system_prompt=SYSTEM_PROMPT,
+            # write_todos is opt-in since deepagents 0.7; the frontend plan
+            # blocks and EventTranslator depend on it being present.
+            middleware=[
+                TodoListMiddleware(),
+                create_summarization_tool_middleware(model, backend),
+            ],
             memory=["/memories/AGENTS.md"],
             skills=["/skills/"] if skills_enabled else None,
             backend=backend,
             store=self.store,
             checkpointer=self.checkpointer,
+            permissions=PERMISSIONS,
             interrupt_on=INTERRUPT_ON,
         )

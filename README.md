@@ -44,9 +44,9 @@ gantry/
 ## 环境要求
 
 - Python **3.11+**（本机为 3.13）
-- Node.js **18+**（本机系统 Node 为 16，已在工作区内安装 Node 22，见下方说明）
+- Node.js **18+**（开发环境为 Node 22，见下方说明）
 
-### 本机 Node 22（conda 局部安装，不污染系统）
+### 本机 Node 22
 
 ```bash
 export PATH=/root/gantry/.conda/node/bin:$PATH

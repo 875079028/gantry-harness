@@ -97,11 +97,13 @@ class ModelTestResult(BaseModel):
 class ConversationCreate(BaseModel):
     title: str = Field(default="新对话", max_length=128)
     model_config_id: int | None = None
+    permission_mode: Literal["ask", "allow_all"] = "ask"
 
 
 class ConversationUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=128)
     model_config_id: int | None = None
+    permission_mode: Literal["ask", "allow_all"] | None = None
 
 
 class ConversationOut(BaseModel):
@@ -110,6 +112,7 @@ class ConversationOut(BaseModel):
     id: int
     title: str
     model_config_id: int | None
+    permission_mode: str
     created_at: datetime
     last_message_at: datetime | None
 
@@ -176,6 +179,23 @@ class SystemSettingsOut(BaseModel):
 
 class SystemSettingsUpdate(BaseModel):
     registration_open: bool | None = None
+
+
+# ---------- security settings ----------
+
+
+class ExecuteRule(BaseModel):
+    """Glob pattern matched against the full shell command; first hit wins."""
+
+    pattern: str = Field(min_length=1, max_length=255)
+    action: Literal["ask", "allow"] = "ask"
+
+
+class SecuritySettings(BaseModel):
+    execute_policy: Literal["always_ask", "rules", "never_ask"] = "always_ask"
+    execute_rules: list[ExecuteRule] = Field(default_factory=list, max_length=100)
+    delete_approval: bool = True
+    memory_write_approval: bool = True
 
 
 # ---------- skills / mcp ----------

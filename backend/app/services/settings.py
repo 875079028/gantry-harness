@@ -8,6 +8,15 @@ from app.models import SystemSetting
 
 DEFAULTS: dict[str, Any] = {
     "registration_open": True,
+    # Global approval policy for the "ask" permission mode. execute_rules are
+    # glob patterns matched against the full command; first hit wins and
+    # unmatched commands default to approval.
+    "security_settings": {
+        "execute_policy": "always_ask",
+        "execute_rules": [],
+        "delete_approval": True,
+        "memory_write_approval": True,
+    },
 }
 
 

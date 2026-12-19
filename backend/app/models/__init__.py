@@ -29,7 +29,11 @@ class Role:
 
 class ModelKind:
     CHAT = "chat"
-    EMBEDDING = "embedding"
+
+
+class PermissionMode:
+    ASK = "ask"
+    ALLOW_ALL = "allow_all"
 
 
 class MessageRole:
@@ -92,6 +96,11 @@ class Conversation(Base):
     title: Mapped[str] = mapped_column(String(128), default="新对话")
     model_config_id: Mapped[int | None] = mapped_column(
         ForeignKey("model_configs.id"), nullable=True
+    )
+    # ask = approve sensitive calls per global security settings;
+    # allow_all = skip all approvals (read-only baselines still apply).
+    permission_mode: Mapped[str] = mapped_column(
+        String(16), default=PermissionMode.ASK, server_default=PermissionMode.ASK
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     last_message_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
