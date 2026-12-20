@@ -687,6 +687,33 @@ function SecurityTab() {
           />
         </Flex>
       </Card>
+      <Card title="沙箱隔离" size="small" style={{ marginBottom: 16 }}>
+        <Flex justify="space-between" align="center">
+          <div>
+            <div style={{ fontWeight: 500 }}>在隔离沙箱内执行命令</div>
+            <div style={{ color: '#9ca3af', fontSize: 12 }}>
+              每个用户独立沙箱，shell 命令与宿主机隔离；沙箱不可用时自动回退本机执行
+            </div>
+          </div>
+          <Switch
+            checked={settings.sandbox_enabled}
+            onChange={(v) => patch({ sandbox_enabled: v })}
+          />
+        </Flex>
+        <Flex justify="space-between" align="center" style={{ marginTop: 16 }}>
+          <div>
+            <div style={{ fontWeight: 500 }}>允许沙箱访问网络</div>
+            <div style={{ color: '#9ca3af', fontSize: 12 }}>
+              技能安装依赖（如 npm install）需要网络；关闭后沙箱完全断网
+            </div>
+          </div>
+          <Switch
+            checked={settings.sandbox_network}
+            disabled={!settings.sandbox_enabled}
+            onChange={(v) => patch({ sandbox_network: v })}
+          />
+        </Flex>
+      </Card>
       <Button type="primary" loading={saving} onClick={() => void save()}>
         保存安全设置
       </Button>

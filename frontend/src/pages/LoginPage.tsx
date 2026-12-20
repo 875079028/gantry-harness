@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import type { SystemSettings } from '../api/types';
 import { useAuth } from '../stores/auth';
+import logo from '../../logo.png';
 
 interface FormValues {
   username: string;
@@ -53,16 +54,17 @@ export default function LoginPage() {
   return (
     <div className="login-page">
       <div className="login-brand">
-        <div className="login-logo">G</div>
+        <img className="login-logo" src={logo} alt="Gantry" />
         <h1>Gantry</h1>
         <p>
-          基于 deepagents 的 Agent Harness 平台，支持任务规划、工具调用、人工审批与跨会话记忆。
+          轻量级全功能 Agent Harness 平台，支持任务规划、工具调用、代码coding、人工审批与跨会话记忆。
         </p>
         <div className="login-features">
           <span>流式对话，思考 / 工具 / 规划全过程可视</span>
           <span>跨会话长期记忆，用户级数据隔离</span>
           <span>多模型切换，OpenAI 兼容协议</span>
           <span>敏感操作人工审批</span>
+          <span>沙箱环境隔离，系统防护</span>
         </div>
       </div>
       <div className="login-form-side">

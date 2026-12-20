@@ -31,6 +31,7 @@ from langchain.agents.middleware import (
 from langchain_core.messages import SystemMessage
 from langchain_openai import ChatOpenAI
 
+from app.agent.sandbox import DockerSandbox, ensure_sandbox_ready
 from app.agent.tools import ask_user, make_schedule_tool
 from app.core.config import settings
 from app.core.crypto import decrypt_secret
@@ -39,7 +40,7 @@ from app.services.mcp import load_enabled_tools
 from app.services.model_providers import merge_model_kwargs, thinking_kwargs
 from app.services.skills import enabled_view_dir
 
-SYSTEM_PROMPT = """你是 Gantry 平台上的智能助手，能够规划任务、调用工具、读写工作区文件并回答用户问题。
+SYSTEM_PROMPT_RULES = """你是 Gantry 平台上的智能助手，能够规划任务、调用工具、读写工作区文件并回答用户问题。
 
 行为准则：
 - 始终使用中文回复，回答简洁、准确。
@@ -52,12 +53,22 @@ SYSTEM_PROMPT = """你是 Gantry 平台上的智能助手，能够规划任务�
 - 用户要求定时/定期自动做某事时，用 manage_scheduled_task 创建定时任务（5 段 cron，服务器本地时区），
   到点系统会在本会话自动执行任务提示词（无人值守，默认放行所有权限审批）；创建后告知用户下次执行时间。
   禁止用 crontab、at、systemd timer 等系统级手段实现定时任务。
-- 删除文件（delete）、执行 shell 命令（execute）、写入长期记忆等敏感操作按平台安全设置可能需要用户审批，被拦截时等待批准，不要反复重试。
-- execute 工具在真实 shell 中执行命令，工作目录就是用户工作区的真实磁盘目录。
-  注意：/workspace/、/uploads/ 等虚拟路径在 shell 命令中不存在，shell 里一律使用相对路径
-  （如 ls、cat note.txt）；文件读写工具则继续使用虚拟路径。
+- 删除文件（delete）、执行 shell 命令（execute）、写入长期记忆等敏感操作按平台安全设置可能需要用户审批，被拦截时等待批准，不要反复重试。"""
 
-系统提示词末尾会自动附加「当前运行环境」信息（操作系统、当前时间），涉及时间的判断以其中的当前时间为准。"""
+_SHELL_LOCAL = """- execute 工具在真实 shell 中执行命令，工作目录就是用户工作区的真实磁盘目录。
+  注意：/workspace/、/uploads/ 等虚拟路径在 shell 命令中不存在，shell 里一律使用相对路径
+  （如 ls、cat note.txt）；文件读写工具则继续使用虚拟路径。"""
+
+_SHELL_SANDBOX = """- execute 工具在隔离的 Docker 容器内执行命令（非宿主机），工作目录 /workspace 即用户工作区，
+  /uploads/ 与 /skills/ 在容器内为只读挂载；shell 里可用相对路径（如 ls、cat note.txt）或
+  /workspace/ 下的绝对路径。/memories/ 不在容器内，读写记忆一律使用文件工具。"""
+
+_RUNTIME_NOTE = "系统提示词末尾会自动附加「当前运行环境」信息（操作系统、当前时间），涉及时间的判断以其中的当前时间为准。"
+
+
+def _system_prompt(sandboxed: bool) -> str:
+    shell = _SHELL_SANDBOX if sandboxed else _SHELL_LOCAL
+    return f"{SYSTEM_PROMPT_RULES}\n{shell}\n\n{_RUNTIME_NOTE}"
 
 
 def _os_description() -> str:
@@ -75,7 +86,7 @@ class RuntimeContextMiddleware(AgentMiddleware):
     """Append live runtime info (server OS, current time) to the system prompt.
 
     Agents are cached per conversation, so the time must be injected at
-    wrap_model_call time instead of being baked into SYSTEM_PROMPT at build
+    wrap_model_call time instead of being baked into the prompt at build
     time. Appending keeps the prompt sections added by other middleware.
     """
 
@@ -184,6 +195,10 @@ class AgentFactory:
         permission_mode: str = PermissionMode.ASK,
         security: dict | None = None,
     ) -> Any:
+        security = security or {}
+        # Sandbox mode is part of the cache key: toggling it (or the image
+        # becoming ready) rebuilds the agent on the next run.
+        sandboxed = security.get("sandbox_enabled", True) and await ensure_sandbox_ready()
         key = (
             user_id,
             conversation_id,
@@ -191,6 +206,7 @@ class AgentFactory:
             config.updated_at.isoformat() if config.updated_at else "",
             self.capabilities_version,
             permission_mode,
+            sandboxed,
         )
         agent = self._cache.get(key)
         if agent is not None:
@@ -203,7 +219,8 @@ class AgentFactory:
             skills_enabled,
             mcp_servers or [],
             permission_mode,
-            security or {},
+            security,
+            sandboxed,
         )
         self._cache[key] = agent
         while len(self._cache) > self.max_cached:
@@ -219,6 +236,7 @@ class AgentFactory:
         mcp_servers: list[McpServer],
         permission_mode: str,
         security: dict,
+        sandboxed: bool,
     ) -> Any:
         # Thinking params are injected per provider; params_json overrides them.
         model_kwargs = merge_model_kwargs(
@@ -242,15 +260,27 @@ class AgentFactory:
         workspace.mkdir(parents=True, exist_ok=True)
         uploads = settings.uploads_dir(user_id)
         uploads.mkdir(parents=True, exist_ok=True)
-        backend = CompositeBackend(
-            # Shell execution is not path-routable: CompositeBackend always
-            # delegates execute() to the default backend, so it must be the
-            # LocalShellBackend. Its cwd is the user's real workspace dir.
-            default=LocalShellBackend(
+        # Shell execution is not path-routable: CompositeBackend always
+        # delegates execute() to the default backend. Sandboxed mode runs it
+        # in a per-user Docker container; otherwise it falls back to the
+        # host shell rooted at the user's workspace.
+        default = (
+            DockerSandbox(
+                workspace,
+                user_id=user_id,
+                uploads_dir=uploads,
+                skills_dir=enabled_view_dir(),
+                network=security.get("sandbox_network", True),
+            )
+            if sandboxed
+            else LocalShellBackend(
                 root_dir=str(workspace),
                 virtual_mode=True,
                 inherit_env=True,
-            ),
+            )
+        )
+        backend = CompositeBackend(
+            default=default,
             routes={
                 "/memories/": StoreBackend(
                     store=self.store,
@@ -276,7 +306,7 @@ class AgentFactory:
         return create_deep_agent(
             model=model,
             tools=tools,
-            system_prompt=SYSTEM_PROMPT,
+            system_prompt=_system_prompt(sandboxed),
             # write_todos is opt-in since deepagents 0.7; the frontend plan
             # blocks and EventTranslator depend on it being present.
             middleware=[

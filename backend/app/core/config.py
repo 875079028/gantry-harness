@@ -11,6 +11,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
+# Sandbox image names: the registry image is the prebuilt distribution (auto
+# pulled, public repo); the local tag is what a from-source build produces.
+# Both fall back to building backend/sandbox/Dockerfile when unavailable.
+SANDBOX_LOCAL_IMAGE = "gantry-sandbox:latest"
+SANDBOX_REGISTRY_IMAGE = (
+    "registry.cn-beijing.aliyuncs.com/changkang/gantry-sandbox:latest"
+)
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -39,6 +47,16 @@ class Settings(BaseSettings):
     # summarization, HITL, ...) makes each tool round cost several steps, so
     # the framework default of 25 is far too low for multi-step tasks.
     recursion_limit: int = 100
+
+    # Sandbox (Docker) execution: per-user container resource limits. The
+    # default prebuilt image is pulled on first use (local build as fallback);
+    # set sandbox_image to SANDBOX_LOCAL_IMAGE to force a local build, or to a
+    # custom image name to pull that instead.
+    sandbox_image: str = SANDBOX_REGISTRY_IMAGE
+    sandbox_apt_mirror: str = "deb.debian.org"
+    sandbox_memory: str = "2g"
+    sandbox_cpus: float = 2.0
+    sandbox_pids_limit: int = 512
 
     # Uploads: per-user isolated storage, injected into multimodal messages.
     max_image_mb: int = 10

@@ -17,6 +17,10 @@ DEFAULTS: dict[str, Any] = {
         "delete_approval": True,
         "memory_write_approval": True,
         "schedule_approval": True,
+        # Run execute in a per-user Docker container; falls back to local
+        # shell when Docker is unavailable on the server.
+        "sandbox_enabled": True,
+        "sandbox_network": True,
     },
 }
 

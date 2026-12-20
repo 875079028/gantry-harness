@@ -229,6 +229,8 @@ class SecuritySettings(BaseModel):
     delete_approval: bool = True
     memory_write_approval: bool = True
     schedule_approval: bool = True
+    sandbox_enabled: bool = True
+    sandbox_network: bool = True
 
 
 # ---------- scheduled tasks ----------

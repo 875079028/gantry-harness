@@ -7,6 +7,7 @@
 - 多用户隔离的流式对话（思考/工具调用/规划/人工审批全状态展示）
 - 多模态文件上传（图片直接视觉理解、文档自动提取注入）
 - 跨会话长期记忆
+- 沙箱隔离执行（每用户独立容器，不可用时自动回退本机执行）
 - Skill（zip 安装）与 MCP 服务管理
 - 大模型与 Embedding 模型配置管理。
 - 知识库 / 定时任务菜单已预留，后续版本实现。
@@ -42,6 +43,7 @@ gantry/
 │   │   ├── schemas/    # Pydantic 模型
 │   │   └── main.py
 │   ├── alembic/        # 数据库迁移
+│   ├── sandbox/        # 沙箱镜像 Dockerfile（首次使用自动构建）
 │   ├── requirements.txt
 │   └── data/           # 运行时生成：app.db / checkpoints.db / memory.db / workspace/
 └── frontend/
@@ -56,6 +58,7 @@ gantry/
 
 - Python **3.11+**
 - Node.js **18+**（推荐 20+，可用 [nvm](https://github.com/nvm-sh/nvm) 安装管理）
+- Docker（可选）：启用命令执行沙箱需要；未安装时自动回退本机执行，其余功能不受影响
 
 ## 后端安装与运行
 
@@ -149,6 +152,11 @@ location /api/ {
 | `GANTRY_CORS_ORIGINS` | localhost:5173 | CORS 白名单（JSON 数组） |
 | `GANTRY_DEFAULT_ADMIN_USERNAME` | `admin` | 首次初始化创建的管理员账号 |
 | `GANTRY_DEFAULT_ADMIN_PASSWORD` | `admin123456` | 首次初始化创建的管理员密码 |
+| `GANTRY_SANDBOX_IMAGE` | `registry.cn-beijing.aliyuncs.com/changkang/gantry-sandbox:latest` | 沙箱镜像；默认拉取预构建镜像，失败自动本地构建；设 `gantry-sandbox:latest` 强制本地构建 |
+| `GANTRY_SANDBOX_APT_MIRROR` | `deb.debian.org` | 镜像构建用 apt 源（国内可填 `mirrors.ustc.edu.cn` 等） |
+| `GANTRY_SANDBOX_MEMORY` | `2g` | 每用户沙箱容器内存上限 |
+| `GANTRY_SANDBOX_CPUS` | `2.0` | 每用户沙箱容器 CPU 上限 |
+| `GANTRY_SANDBOX_PIDS_LIMIT` | `512` | 每用户沙箱容器进程数上限 |
 
 大模型 / Embedding 的 base_url、api_key、模型名在**前端设置页**配置（加密存储），无需环境变量。
 
@@ -163,6 +171,17 @@ location /api/ {
 
 - 原件按用户隔离存储在 `backend/data/uploads/{user_id}/`，并挂载到 agent 的 `/uploads/` 虚拟目录，模型可用 `read_file` 回读。
 - 图片理解需要所选模型支持视觉（如 qwen-vl、gpt-4o、gemini 等）；纯文本模型传图会报错，文档不受影响。
+
+## 命令执行沙箱
+
+助手的 `execute`（shell 命令）默认在每用户独立的 Docker 容器内执行，与宿主机硬隔离：
+
+- 容器挂载与文件工具一致的目录：工作区 `/workspace`（可写）、上传 `/uploads` 与技能 `/skills`（只读）；长期记忆不进容器。
+- 容器丢弃全部 capabilities、禁止提权，并受内存 / CPU / 进程数限额；不继承宿主机环境变量。
+- 镜像分发：默认自动拉取预构建镜像 `registry.cn-beijing.aliyuncs.com/changkang/gantry-sandbox:latest`（公开仓库、免登录）；拉取失败自动回退 `backend/sandbox/Dockerfile` 本地构建（Node 20 + python3 + git，基础镜像来自 Docker Hub，国内建议配 Docker 加速器；apt 源可设 `GANTRY_SANDBOX_APT_MIRROR=mirrors.ustc.edu.cn`）。设 `GANTRY_SANDBOX_IMAGE=gantry-sandbox:latest` 跳过拉取直接本地构建；也可指向自己的镜像（仅 pull，不代构建）。
+- 管理员在「设置 → 安全设置 → 沙箱隔离」可开关沙箱与容器网络（技能安装依赖需要网络）。
+- Docker 不可用或镜像构建失败时自动回退本机执行（后端记录警告）；回退模式下建议保持命令审批开启。
+- 文件读写工具与审批流程不受沙箱开关影响；沙箱与审批互为纵深防御，定时任务等免审批场景尤其依赖沙箱。
 
 ## Skill 与 MCP 管理
 

@@ -154,6 +154,8 @@ export interface SecuritySettings {
   delete_approval: boolean;
   memory_write_approval: boolean;
   schedule_approval: boolean;
+  sandbox_enabled: boolean;
+  sandbox_network: boolean;
 }
 
 export interface ScheduledTask {

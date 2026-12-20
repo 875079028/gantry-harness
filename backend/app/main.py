@@ -12,6 +12,7 @@ from sqlalchemy import select, update
 
 from app.agent.factory import AgentFactory
 from app.agent.runs import RunManager
+from app.agent.sandbox import ensure_sandbox_ready
 from app.api import (
     auth,
     conversations,
@@ -29,6 +30,7 @@ from app.models import Message, MessageStatus, Run, RunStatus
 from app.services.scheduler import TaskScheduler
 from app.services.scheduling import utcnow
 from app.services.seed import ensure_default_admin
+from app.services.settings import get_setting
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
@@ -88,12 +90,21 @@ async def lifespan(app: FastAPI):
         app.state.run_manager = RunManager()
         await _mark_stale_runs()
         await ensure_default_admin()
+        # Warm the sandbox image in the background so the first chat does not
+        # block on a build; failures only mean falling back to the local shell.
+        async with SessionLocal() as db:
+            security = await get_setting(db, "security_settings") or {}
+        if security.get("sandbox_enabled", True):
+            app.state.sandbox_warmup = asyncio.create_task(ensure_sandbox_ready())
         scheduler = TaskScheduler(app)
         app.state.scheduler = scheduler
         scheduler.start()
         log.info("Gantry backend ready (data dir: %s)", settings.data_dir)
         yield
         await scheduler.stop()
+        warmup = getattr(app.state, "sandbox_warmup", None)
+        if warmup is not None and not warmup.done():
+            warmup.cancel()
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
