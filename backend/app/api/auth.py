@@ -45,12 +45,13 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
     )
     if exists:
         raise HTTPException(status.HTTP_409_CONFLICT, "该邮箱已注册")
-    user_count = await db.scalar(select(func.count()).select_from(User))
+    # The seeded admin always exists before registration opens, so every
+    # registered account is a member.
     user = User(
         username=body.username,
         nickname=body.nickname,
         password_hash=hash_password(body.password),
-        role=Role.ADMIN if user_count == 0 else Role.MEMBER,
+        role=Role.MEMBER,
     )
     db.add(user)
     await db.commit()

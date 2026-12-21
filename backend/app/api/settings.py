@@ -22,16 +22,6 @@ async def public_settings(db: AsyncSession = Depends(get_db)):
     )
 
 
-@router.get("", response_model=SystemSettingsOut)
-async def read_settings(
-    db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)
-):
-    return SystemSettingsOut(
-        registration_open=await get_registration_open(db),
-        demo_mode=settings.demo_mode,
-    )
-
-
 @router.put("", response_model=SystemSettingsOut)
 async def update_settings(
     body: SystemSettingsUpdate,

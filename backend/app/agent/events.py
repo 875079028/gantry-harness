@@ -26,22 +26,22 @@ class EventTranslator:
         self._reasoning_block: dict | None = None
         self._tool_blocks: dict[str, dict] = {}
         self._tool_started: dict[str, float] = {}
-        self._task_stack: list[dict] = []
+        # Subagent card that new blocks belong to, resolved per event from
+        # its parent_ids chain (correct even for parallel subagents).
+        self._current_parent: dict | None = None
         # Rehydrate in-flight cards so a resumed run can close them again.
         for block in self.blocks:
             if block["type"] in ("tool", "subagent") and block.get("status") == "running":
                 run_id = block.get("tool_call_id")
                 if run_id:
                     self._tool_blocks[run_id] = block
-                if block["type"] == "subagent":
-                    self._task_stack.append(block)
 
     # ---------- block helpers ----------
 
     def _new_block(self, block_type: str, **fields: Any) -> dict:
         block = {"id": f"b{len(self.blocks) + 1}", "type": block_type, **fields}
-        if self._task_stack:
-            block["parent_block_id"] = self._task_stack[-1]["id"]
+        if self._current_parent is not None:
+            block["parent_block_id"] = self._current_parent["id"]
         self.blocks.append(block)
         return block
 
@@ -68,7 +68,9 @@ class EventTranslator:
     def add_notice(self, text: str) -> dict:
         return self._new_block("notice", text=text)
 
-    def mark_unfinished(self, status: str = "stopped") -> None:
+    def mark_unfinished(
+        self, status: str = "stopped", *, expire_interrupts: bool = False
+    ) -> None:
         for block in self.blocks:
             if block["type"] in ("tool", "subagent") and block.get("status") == "running":
                 block["status"] = status
@@ -78,12 +80,35 @@ class EventTranslator:
                 for todo in block.get("todos") or []:
                     if todo.get("status") == "in_progress":
                         todo["status"] = "pending"
+            elif (
+                expire_interrupts
+                and block["type"] == "interrupt"
+                and not block.get("resolved")
+            ):
+                # Pending approvals die with the process: invalidate the card
+                # so the frontend hides its action buttons.
+                block["resolved"] = True
+                block["decision"] = "expired"
 
     # ---------- stream translation ----------
+
+    def _parent_for(self, event: dict) -> dict | None:
+        """Nearest subagent ancestor of this event's run, via parent_ids.
+
+        parent_ids is root-first / immediate-parent-last; walking it backwards
+        finds the innermost subagent card, so blocks land under the right card
+        even when several task calls run in parallel or nest.
+        """
+        for run_id in reversed(event.get("parent_ids") or []):
+            block = self._tool_blocks.get(run_id)
+            if block is not None and block["type"] == "subagent":
+                return block
+        return None
 
     def translate(
         self, event: dict, namespace: tuple = ()
     ) -> list[tuple[str, dict]]:
+        self._current_parent = self._parent_for(event)
         kind = event.get("event")
         if kind == "on_chat_model_stream":
             if namespace:
@@ -196,7 +221,6 @@ class EventTranslator:
                     description=description,
                     status="running",
                 )
-                self._task_stack.append(block)
             else:
                 block["tool_call_id"] = tool_run_id
             self._tool_blocks[tool_run_id] = block
@@ -256,8 +280,6 @@ class EventTranslator:
         block = self._tool_blocks.pop(tool_run_id, None)
         if block is None:
             return []
-        if name == SUBAGENT_TOOL and self._task_stack:
-            self._task_stack.pop()
 
         output = event.get("data", {}).get("output")
         result = getattr(output, "content", output)

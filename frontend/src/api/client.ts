@@ -54,11 +54,8 @@ async function tryRefresh(): Promise<boolean> {
   return true;
 }
 
-export async function api<T>(
-  path: string,
-  options: RequestInit = {},
-  retry = true,
-): Promise<T> {
+/** Authenticated fetch with one-shot refresh on 401; shared by api/download. */
+async function request(path: string, options: RequestInit = {}, retry = true): Promise<Response> {
   const headers = new Headers(options.headers);
   if (
     options.body &&
@@ -71,7 +68,7 @@ export async function api<T>(
 
   const res = await fetch(`${BASE}${path}`, { ...options, headers });
   if (res.status === 401 && retry && (await tryRefresh())) {
-    return api<T>(path, options, false);
+    return request(path, options, false);
   }
   if (!res.ok) {
     if (res.status === 401) {
@@ -80,25 +77,18 @@ export async function api<T>(
     }
     throw new ApiError(res.status, await parseError(res));
   }
+  return res;
+}
+
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const res = await request(path, options);
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
 /** Authenticated file download: fetch as blob, then save via an object URL. */
-export async function download(path: string, filename: string, retry = true): Promise<void> {
-  const headers = new Headers();
-  if (tokens.access) headers.set('Authorization', `Bearer ${tokens.access}`);
-  const res = await fetch(`${BASE}${path}`, { headers });
-  if (res.status === 401 && retry && (await tryRefresh())) {
-    return download(path, filename, false);
-  }
-  if (!res.ok) {
-    if (res.status === 401) {
-      tokens.clear();
-      window.dispatchEvent(new Event('gantry:unauthorized'));
-    }
-    throw new ApiError(res.status, await parseError(res));
-  }
+export async function download(path: string, filename: string): Promise<void> {
+  const res = await request(path);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

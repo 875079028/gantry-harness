@@ -124,8 +124,7 @@ export default function ChatPage() {
     loadingMessages,
     draftPermissionMode,
     loadModels,
-    switchModel,
-    switchPermissionMode,
+    patchConversation,
     setDraftPermissionMode,
     send,
     stop,
@@ -203,7 +202,7 @@ export default function ChatPage() {
 
   const handleSwitchModel = async (modelId: number) => {
     try {
-      await switchModel(modelId);
+      await patchConversation({ model_config_id: modelId });
       message.success('已切换模型，下一轮回答生效');
     } catch (err) {
       message.error(err instanceof Error ? err.message : '切换失败');
@@ -216,7 +215,7 @@ export default function ChatPage() {
       return;
     }
     try {
-      await switchPermissionMode(mode);
+      await patchConversation({ permission_mode: mode });
       message.success(
         mode === 'allow_all' ? '已允许所有权限，敏感操作将自动执行' : '已切换为每次询问'
       );

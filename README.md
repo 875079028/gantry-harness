@@ -13,6 +13,7 @@
 -  :books: 知识库 / 定时任务菜单已预留，后续版本实现。
 
 ![图片说明](docs/demo.png)
+![图片说明](docs/demo2.png)
 
 ### 实现原理：https://gitee.com/ai-agents/minimal-harness.git
 

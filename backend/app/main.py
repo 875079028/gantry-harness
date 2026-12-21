@@ -10,6 +10,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.store.sqlite import AsyncSqliteStore
 from sqlalchemy import select, update
 
+from app.agent.events import EventTranslator
 from app.agent.factory import AgentFactory
 from app.agent.runs import RunManager
 from app.agent.sandbox import ensure_sandbox_ready
@@ -57,16 +58,9 @@ async def _mark_stale_runs() -> None:
             await db.scalars(select(Message).where(Message.status == MessageStatus.RUNNING))
         ).all()
         for msg in stale_msgs:
-            blocks = [dict(b) for b in (msg.blocks_json or [])]
-            for block in blocks:
-                if block.get("type") in ("tool", "subagent") and block.get("status") == "running":
-                    block["status"] = "stopped"
-                elif block.get("type") == "interrupt" and not block.get("resolved"):
-                    # Pending approvals die with the process: invalidate the card
-                    # so the frontend hides its action buttons.
-                    block["resolved"] = True
-                    block["decision"] = "expired"
-            msg.blocks_json = blocks
+            translator = EventTranslator(msg.blocks_json or [])
+            translator.mark_unfinished("stopped", expire_interrupts=True)
+            msg.blocks_json = translator.blocks
             msg.status = MessageStatus.ERROR
             msg.error = "服务重启，回答已中断"
         await db.commit()

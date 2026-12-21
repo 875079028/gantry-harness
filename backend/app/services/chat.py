@@ -17,7 +17,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.events import EventTranslator
-from app.agent.runs import RunHandle, RunManager
+from app.agent.runs import MESSAGE_STATUS, TERMINAL_EVENT, RunHandle, RunManager
 from app.core.config import settings
 from app.db import SessionLocal
 from app.models import (
@@ -39,12 +39,6 @@ from app.services.scheduling import utcnow
 from app.services.settings import get_security_settings
 
 log = logging.getLogger(__name__)
-
-_MSG_STATUS = {
-    RunStatus.DONE: MessageStatus.DONE,
-    RunStatus.STOPPED: MessageStatus.STOPPED,
-    RunStatus.ERROR: MessageStatus.ERROR,
-}
 
 
 def thread_id(user_id: int, conversation_id: int) -> str:
@@ -121,7 +115,7 @@ def _make_finalize(handle: RunHandle, translator: EventTranslator):
                 .values(
                     content=translator.content_text(),
                     blocks_json=translator.blocks,
-                    status=_MSG_STATUS[status_value],
+                    status=MESSAGE_STATUS[status_value],
                     error=error,
                     usage_json=translator.usage,
                 )
@@ -137,14 +131,14 @@ def _make_finalize(handle: RunHandle, translator: EventTranslator):
                 .values(last_message_at=utcnow())
             )
             await db.commit()
-        terminal = {
-            RunStatus.DONE: ("run_done", {"usage": translator.usage}),
-            RunStatus.STOPPED: ("run_stopped", {}),
-            RunStatus.ERROR: ("run_error", {"message": error or "运行失败"}),
+        terminal_payload = {
+            RunStatus.DONE: {"usage": translator.usage},
+            RunStatus.STOPPED: {},
+            RunStatus.ERROR: {"message": error or "运行失败"},
         }[status_value]
         if notice is not None:
             handle.publish("notice", {"block_id": notice["id"], "text": notice["text"]})
-        handle.publish(*terminal)
+        handle.publish(TERMINAL_EVENT[status_value], terminal_payload)
 
     return finalize
 

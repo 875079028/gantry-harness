@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
@@ -13,7 +13,6 @@ from app.models import (
     ModelConfig,
     ModelKind,
     Run,
-    ScheduledTask,
     User,
 )
 from app.schemas import (
@@ -157,10 +156,7 @@ async def delete_conversation(
     conv = await _get_owned(db, conversation_id, user)
     if request.app.state.run_manager.get_active(conv.id) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "回答进行中，不能删除会话")
-    await db.execute(delete(Run).where(Run.conversation_id == conv.id))
-    await db.execute(delete(Message).where(Message.conversation_id == conv.id))
-    # Tasks fire into this conversation; they go away with it.
-    await db.execute(delete(ScheduledTask).where(ScheduledTask.conversation_id == conv.id))
+    # Runs, messages and scheduled tasks cascade via their FK ondelete rules.
     await db.delete(conv)
     await db.commit()
     request.app.state.run_manager.discard(conv.id)

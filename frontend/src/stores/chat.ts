@@ -38,8 +38,9 @@ interface ChatState {
   selectConversation: (id: number) => Promise<void>;
   checkBackendRun: () => Promise<void>;
   deleteConversation: (id: number) => Promise<void>;
-  switchModel: (modelId: number) => Promise<void>;
-  switchPermissionMode: (mode: PermissionMode) => Promise<void>;
+  patchConversation: (
+    patch: { model_config_id?: number; permission_mode?: PermissionMode },
+  ) => Promise<void>;
   setDraftPermissionMode: (mode: PermissionMode) => void;
   send: (content: string, attachments?: UploadedFile[]) => Promise<void>;
   stop: () => Promise<void>;
@@ -490,24 +491,12 @@ export const useChat = create<ChatState>((set, get) => {
       void get().loadConversations();
     },
 
-    switchModel: async (modelId) => {
+    patchConversation: async (patch) => {
       const id = get().activeId;
       if (!id) return;
       const conv = await api<Conversation>(`/conversations/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ model_config_id: modelId }),
-      });
-      set((s) => ({
-        conversations: s.conversations.map((c) => (c.id === id ? conv : c)),
-      }));
-    },
-
-    switchPermissionMode: async (mode) => {
-      const id = get().activeId;
-      if (!id) return;
-      const conv = await api<Conversation>(`/conversations/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ permission_mode: mode }),
+        body: JSON.stringify(patch),
       });
       set((s) => ({
         conversations: s.conversations.map((c) => (c.id === id ? conv : c)),

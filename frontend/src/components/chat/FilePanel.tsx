@@ -13,6 +13,7 @@ import { Button, Empty, Popconfirm, Tooltip, Tree, message } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import { useCallback, useEffect, useState, type Key } from 'react';
 import { api, download } from '../../api/client';
+import { formatBytes } from '../../utils/format';
 
 interface FileEntry {
   name: string;
@@ -39,12 +40,6 @@ const ROOT_KEYS = ROOTS.map((r) => `${r.root}:`);
 
 const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
 const DOC_EXTS = ['.pdf', '.txt', '.md', '.docx'];
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
 
 function fileIcon(name: string) {
   const ext = name.slice(name.lastIndexOf('.')).toLowerCase();
@@ -159,7 +154,7 @@ export default function FilePanel() {
     );
     const tip = n.isDir
       ? n.virtualPath
-      : `${n.virtualPath} · ${formatSize(n.size ?? 0)}`;
+      : `${n.virtualPath} · ${formatBytes(n.size ?? 0)}`;
     return (
       <span className="file-node">
         {icon}

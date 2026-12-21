@@ -12,19 +12,25 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from app.models import RunStatus
+from app.models import MessageStatus, RunStatus
 from app.services.scheduling import utcnow
 
 log = logging.getLogger(__name__)
 
 FinalizeFn = Callable[[str, str | None], Awaitable[None]]
 
-_TERMINAL_STATUS = {
+# Single source of truth for terminal transitions, shared with chat persistence.
+TERMINAL_STATUS = {
     "run_done": RunStatus.DONE,
     "run_stopped": RunStatus.STOPPED,
     "run_error": RunStatus.ERROR,
 }
-_TERMINAL_EVENT = {status: event for event, status in _TERMINAL_STATUS.items()}
+TERMINAL_EVENT = {status: event for event, status in TERMINAL_STATUS.items()}
+MESSAGE_STATUS = {
+    RunStatus.DONE: MessageStatus.DONE,
+    RunStatus.STOPPED: MessageStatus.STOPPED,
+    RunStatus.ERROR: MessageStatus.ERROR,
+}
 
 
 @dataclass
@@ -61,8 +67,8 @@ class RunHandle:
         self.buffer.append(event)
         for queue in list(self.subscribers):
             queue.put_nowait(event)
-        if event_type in _TERMINAL_STATUS:
-            self.status = _TERMINAL_STATUS[event_type]
+        if event_type in TERMINAL_STATUS:
+            self.status = TERMINAL_STATUS[event_type]
             self.ended_at = utcnow()
             self.finished_at = time.monotonic()
             self._close_subscribers()
@@ -102,7 +108,7 @@ class RunHandle:
             payload = (
                 {"message": error or "运行失败"} if status == RunStatus.ERROR else {}
             )
-            self.publish(_TERMINAL_EVENT[status], payload)
+            self.publish(TERMINAL_EVENT[status], payload)
 
 
 class RunManager:

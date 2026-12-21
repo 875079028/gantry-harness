@@ -3,6 +3,7 @@
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
@@ -31,6 +32,7 @@ def _load_or_create_secret(name: str) -> str:
     return value
 
 
+@lru_cache(maxsize=1)
 def jwt_secret() -> str:
     return _load_or_create_secret(".jwt_secret")
 

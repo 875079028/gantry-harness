@@ -532,7 +532,7 @@ function SystemTab() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    api<SystemSettings>('/settings').then(setSettings).catch(() => undefined);
+    api<SystemSettings>('/settings/public').then(setSettings).catch(() => undefined);
   }, []);
 
   const toggleRegistration = async (open: boolean) => {

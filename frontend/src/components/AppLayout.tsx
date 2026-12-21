@@ -36,6 +36,7 @@ import { api } from '../api/client';
 import type { UsageStats, User } from '../api/types';
 import { useAuth } from '../stores/auth';
 import { useChat } from '../stores/chat';
+import { formatBytes } from '../utils/format';
 import logo from '../../logo.png';
 
 const MENU_ITEMS = [
@@ -46,13 +47,6 @@ const MENU_ITEMS = [
   { key: '/knowledge', icon: <BookOutlined />, label: '知识库' },
   { key: '/settings', icon: <SettingOutlined />, label: '设置' },
 ];
-
-const formatBytes = (bytes: number) => {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${bytes} B`;
-};
 
 // 高于阈值时圆环变红提醒。
 const usageColor = (percent: number, base: string) => (percent >= 90 ? '#ef4444' : base);
