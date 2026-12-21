@@ -57,6 +57,12 @@ class EventTranslator:
         for block in self.blocks:
             if block["type"] in ("tool", "subagent") and block.get("status") == "running":
                 block["status"] = status
+            elif block["type"] == "plan":
+                # A stopped run must not leave an in-progress todo spinning in
+                # the persisted history: demote it back to pending.
+                for todo in block.get("todos") or []:
+                    if todo.get("status") == "in_progress":
+                        todo["status"] = "pending"
 
     # ---------- stream translation ----------
 

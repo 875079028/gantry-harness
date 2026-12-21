@@ -60,6 +60,24 @@ function closeCurrentStream() {
   streamConvId = null;
 }
 
+/** Terminal run: close running cards and demote in-progress todos to pending. */
+function settleRunningBlocks(blocks: Block[], status: 'stopped' | 'error'): Block[] {
+  return blocks.map((b) => {
+    if ((b.type === 'tool' || b.type === 'subagent') && b.status === 'running') {
+      return { ...b, status } as Block;
+    }
+    if (b.type === 'plan' && b.todos.some((t) => t.status === 'in_progress')) {
+      return {
+        ...b,
+        todos: b.todos.map((t) =>
+          t.status === 'in_progress' ? { ...t, status: 'pending' } : t,
+        ),
+      } as Block;
+    }
+    return b;
+  });
+}
+
 /** Apply one SSE event to the last assistant message of the active conversation. */
 function applyEvent(
   set: (fn: (s: ChatState) => Partial<ChatState>) => void,
@@ -225,11 +243,7 @@ function applyEvent(
       patchAssistant((m) => ({
         ...m,
         status: 'stopped',
-        blocks_json: (m.blocks_json ?? []).map((b) =>
-          (b.type === 'tool' || b.type === 'subagent') && b.status === 'running'
-            ? { ...b, status: 'stopped' }
-            : b,
-        ),
+        blocks_json: settleRunningBlocks(m.blocks_json ?? [], 'stopped'),
       }));
       break;
     case 'run_error':
@@ -238,11 +252,7 @@ function applyEvent(
         ...m,
         status: 'error',
         error: ev.payload.message,
-        blocks_json: (m.blocks_json ?? []).map((b) =>
-          (b.type === 'tool' || b.type === 'subagent') && b.status === 'running'
-            ? { ...b, status: 'error' }
-            : b,
-        ),
+        blocks_json: settleRunningBlocks(m.blocks_json ?? [], 'error'),
       }));
       break;
   }

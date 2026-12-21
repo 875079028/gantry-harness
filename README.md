@@ -14,6 +14,8 @@
 
 ![图片说明](docs/demo.png)
 
+### 实现原理：https://gitee.com/ai-agents/minimal-harness.git
+
 ## 技术栈
 
 | 层 | 技术 |

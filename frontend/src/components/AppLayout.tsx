@@ -3,6 +3,7 @@ import {
   BookOutlined,
   ClockCircleOutlined,
   DeleteOutlined,
+  GithubOutlined,
   LogoutOutlined,
   MessageOutlined,
   PlusOutlined,
@@ -291,6 +292,16 @@ export default function AppLayout() {
       </Layout.Sider>
       <Layout>
         <Layout.Header className="app-header">
+          <Tooltip title="GitHub 仓库">
+            <Button
+              type="text"
+              icon={<GithubOutlined style={{ fontSize: 18 }} />}
+              href="https://gitee.com/agricultureiot/gantry-harness.git"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ marginRight: 8 }}
+            />
+          </Tooltip>
           <Dropdown
             menu={{
               items: [

@@ -92,7 +92,7 @@ function ToolBlock({ block }: { block: Extract<Block, { type: 'tool' }> }) {
   );
 }
 
-function PlanBlock({ block }: { block: Extract<Block, { type: 'plan' }> }) {
+function PlanBlock({ block, live }: { block: Extract<Block, { type: 'plan' }>; live: boolean }) {
   return (
     <div className="block-plan">
       <div className="block-plan-title">
@@ -105,7 +105,7 @@ function PlanBlock({ block }: { block: Extract<Block, { type: 'plan' }> }) {
         >
           {todo.status === 'completed' ? (
             <CheckCircleFilled style={{ color: '#10b981', marginTop: 3 }} />
-          ) : todo.status === 'in_progress' ? (
+          ) : todo.status === 'in_progress' && live ? (
             <LoadingOutlined style={{ color: '#4f46e5', marginTop: 3 }} spin />
           ) : (
             <ClockCircleOutlined style={{ color: '#d1d5db', marginTop: 3 }} />
@@ -323,7 +323,7 @@ function BlockView({
     case 'tool':
       return <ToolBlock block={block} />;
     case 'plan':
-      return <PlanBlock block={block} />;
+      return <PlanBlock block={block} live={live} />;
     case 'interrupt':
       return <InterruptCard block={block} />;
     case 'subagent': {
