@@ -344,7 +344,7 @@ function BlockView({
         <div className="block-subagent">
           <div className="block-subagent-title">
             <StatusIcon status={block.status} />
-            <RobotOutlined /> 子代理 · {block.name}
+            <RobotOutlined /> 子智能体 · {block.name}
           </div>
           {block.description && <div className="block-subagent-desc">{block.description}</div>}
           {children.length > 0 && (
