@@ -30,7 +30,7 @@ from app.models import Message, MessageStatus, Run, RunStatus
 from app.services.scheduler import TaskScheduler
 from app.services.scheduling import utcnow
 from app.services.seed import ensure_default_admin
-from app.services.settings import get_setting
+from app.services.settings import get_security_settings
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
@@ -93,7 +93,7 @@ async def lifespan(app: FastAPI):
         # Warm the sandbox image in the background so the first chat does not
         # block on a build; failures only mean falling back to the local shell.
         async with SessionLocal() as db:
-            security = await get_setting(db, "security_settings") or {}
+            security = await get_security_settings(db)
         if security.get("sandbox_enabled", True):
             app.state.sandbox_warmup = asyncio.create_task(ensure_sandbox_ready())
         scheduler = TaskScheduler(app)

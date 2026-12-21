@@ -60,7 +60,7 @@ const usageColor = (percent: number, base: string) => (percent >= 90 ? '#ef4444'
 export default function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, logout, setUser } = useAuth();
+  const { user, demoMode, logout, setUser } = useAuth();
   // Select only what the sidebar needs: streaming message updates must not
   // re-render the whole layout on every token.
   const conversations = useChat((s) => s.conversations);
@@ -376,12 +376,12 @@ export default function AppLayout() {
           >
             <Input placeholder="昵称（1-6 个汉字）" maxLength={6} />
           </Form.Item>
-          {user?.role === 'admin' ? (
-            // 管理员密码仅允许通过数据库修改，页面不提供改密入口。
+          {user?.role === 'admin' && demoMode ? (
+            // 演示模式下管理员密码仅允许通过数据库修改，页面不提供改密入口。
             <Alert
               type="info"
               showIcon
-              message="管理员密码不支持在页面修改，如需变更请通过数据库操作。"
+              message="演示模式下管理员密码不支持在页面修改。"
             />
           ) : (
             <>

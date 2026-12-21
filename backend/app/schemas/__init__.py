@@ -207,6 +207,9 @@ class RunOut(BaseModel):
 
 class SystemSettingsOut(BaseModel):
     registration_open: bool = True
+    # Read-only server flag (GANTRY_DEMO_MODE); not part of SystemSettingsUpdate
+    # so the web UI cannot toggle it.
+    demo_mode: bool = True
 
 
 class SystemSettingsUpdate(BaseModel):

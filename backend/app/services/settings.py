@@ -4,6 +4,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models import SystemSetting
 
 DEFAULTS: dict[str, Any] = {
@@ -30,6 +31,25 @@ async def get_setting(db: AsyncSession, key: str) -> Any:
     if row is None:
         return DEFAULTS.get(key)
     return row.value_json.get("value", DEFAULTS.get(key))
+
+
+async def get_security_settings(db: AsyncSession) -> dict[str, Any]:
+    """Security settings with demo-mode overrides applied.
+
+    Demo deployments force the sandbox on, so a stale stored ``false`` cannot
+    disable isolation; regular deployments use the stored value as-is.
+    """
+    security = dict(await get_setting(db, "security_settings") or {})
+    if settings.demo_mode:
+        security["sandbox_enabled"] = True
+    return security
+
+
+async def get_registration_open(db: AsyncSession) -> bool:
+    """Registration flag with demo-mode override: demo deployments stay closed."""
+    if settings.demo_mode:
+        return False
+    return bool(await get_setting(db, "registration_open"))
 
 
 async def set_setting(

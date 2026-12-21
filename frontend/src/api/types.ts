@@ -142,6 +142,7 @@ export interface RunInfo {
 
 export interface SystemSettings {
   registration_open: boolean;
+  demo_mode: boolean;
 }
 
 export interface ExecuteRule {

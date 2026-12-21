@@ -271,7 +271,7 @@ export default function ChatPage() {
                 variant="borderless"
                 icon={<Avatar src={logo} shape="square" size={52} />}
                 title="有什么可以帮你？"
-                description="支持任务规划 · 工具调用 · 长期记忆 · 人工审批"
+                description="支持任务规划 · 工具调用 · 文档、数据处理 · 代码开发"
               />
               {models.length === 0 && (
                 <Tag color="warning" style={{ marginTop: 12 }}>
@@ -338,7 +338,10 @@ export default function ChatPage() {
                 : '输入消息，Enter 发送，Shift+Enter 换行，可粘贴文件'
             }
             prefix={
-              <Flex align="center" gap={2}>
+              // Sender's content onMouseDown force-focuses its textarea, which
+              // blurs the Select and closes its dropdown. Stop the bubble so
+              // prefix controls keep their own focus.
+              <Flex align="center" gap={2} onMouseDown={(e) => e.stopPropagation()}>
                 <Upload
                   accept={supportsImage ? `${IMAGE_ACCEPT},${DOC_ACCEPT}` : DOC_ACCEPT}
                   multiple
@@ -364,43 +367,56 @@ export default function ChatPage() {
                     />
                   </Tooltip>
                 </Upload>
-                <Tooltip
-                  title={
-                    permissionMode === 'allow_all'
-                      ? '跳过所有审批自动执行（上传/技能目录仍只读）'
-                      : '敏感操作按「设置 → 安全设置」逐次审批'
-                  }
-                >
-                  <Select<PermissionMode>
-                    className="mode-select"
-                    variant="borderless"
-                    size="small"
-                    style={{ width: 132 }}
-                    value={permissionMode}
-                    disabled={busy}
-                    onChange={(mode) => void handleSwitchMode(mode)}
-                    options={[
-                      {
-                        value: 'ask',
-                        label: (
-                          <span>
-                            <LockOutlined style={{ marginRight: 5 }} />
-                            每次询问
-                          </span>
-                        ),
-                      },
-                      {
-                        value: 'allow_all',
-                        label: (
-                          <span>
-                            <UnlockOutlined style={{ marginRight: 5 }} />
-                            允许所有权限
-                          </span>
-                        ),
-                      },
-                    ]}
-                  />
-                </Tooltip>
+                {/* Mode hint lives inside the dropdown footer: a wrapping Tooltip
+                    would fight with the dropdown popup and break selection. */}
+                <Select<PermissionMode>
+                  className="mode-select"
+                  variant="borderless"
+                  size="small"
+                  style={{ width: 132 }}
+                  popupMatchSelectWidth={false}
+                  value={permissionMode}
+                  disabled={busy}
+                  onChange={(mode) => void handleSwitchMode(mode)}
+                  popupRender={(menu) => (
+                    <>
+                      {menu}
+                      <div
+                        style={{
+                          borderTop: '1px solid #f3f4f6',
+                          padding: '6px 12px',
+                          fontSize: 12,
+                          color: '#9ca3af',
+                          maxWidth: 260,
+                        }}
+                      >
+                        {permissionMode === 'allow_all'
+                          ? '跳过所有审批自动执行（上传/技能目录仍只读）'
+                          : '敏感操作按「设置 → 安全设置」逐次审批'}
+                      </div>
+                    </>
+                  )}
+                  options={[
+                    {
+                      value: 'ask',
+                      label: (
+                        <span>
+                          <LockOutlined style={{ marginRight: 5 }} />
+                          每次询问
+                        </span>
+                      ),
+                    },
+                    {
+                      value: 'allow_all',
+                      label: (
+                        <span>
+                          <UnlockOutlined style={{ marginRight: 5 }} />
+                          允许所有权限
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
               </Flex>
             }
           />

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.deps import get_current_user
 from app.core.security import (
     create_token,
@@ -22,7 +23,7 @@ from app.schemas import (
     TokenPair,
     UserOut,
 )
-from app.services.settings import get_setting
+from app.services.settings import get_registration_open
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -37,7 +38,7 @@ def _token_pair(user: User) -> TokenPair:
 
 @router.post("/register", response_model=TokenPair, status_code=201)
 async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
-    if not await get_setting(db, "registration_open"):
+    if not await get_registration_open(db):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "注册已关闭，请联系管理员")
     exists = await db.scalar(
         select(func.count()).select_from(User).where(User.username == body.username)
@@ -92,16 +93,16 @@ async def change_password(
 ):
     """Update nickname and/or password; changing password requires the old one.
 
-    Admin passwords are DB-managed only: the shared ``admin`` account must keep
-    its documented credentials, so the web UI refuses password changes for the
-    admin role (nickname edits are still allowed).
+    In demo mode the shared ``admin`` account must keep its documented
+    credentials, so password changes for the admin role are refused (nickname
+    edits are still allowed). Regular deployments allow admin password changes.
     """
     if body.new_password is None and body.nickname is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "没有需要修改的内容")
     if body.new_password is not None:
-        if user.role == Role.ADMIN:
+        if settings.demo_mode and user.role == Role.ADMIN:
             raise HTTPException(
-                status.HTTP_403_FORBIDDEN, "管理员密码不支持在页面修改，请联系运维通过数据库修改"
+                status.HTTP_403_FORBIDDEN, "演示模式下管理员密码不支持在页面修改"
             )
         if not body.old_password or not verify_password(body.old_password, user.password_hash):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "原密码错误")

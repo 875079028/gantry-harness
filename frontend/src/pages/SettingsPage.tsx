@@ -7,6 +7,7 @@ import {
   StarOutlined,
 } from '@ant-design/icons';
 import {
+  Alert,
   Button,
   Card,
   Flex,
@@ -526,6 +527,7 @@ function ModelConfigTab() {
 }
 
 function SystemTab() {
+  const demoMode = useAuth((s) => s.demoMode);
   const [settings, setSettings] = useState<SystemSettings | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -550,30 +552,41 @@ function SystemTab() {
 
   return (
     <Card style={{ maxWidth: 560 }}>
+      {demoMode && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="当前为演示模式：管理员密码不可修改、沙箱不可关闭、注册不可开启。演示模式由服务端配置控制，页面不可切换。"
+        />
+      )}
       <Flex justify="space-between" align="center">
         <div>
           <div style={{ fontWeight: 500 }}>开放注册</div>
           <div style={{ color: '#9ca3af', fontSize: 12 }}>关闭后，登录页不再允许新用户注册</div>
         </div>
-        <Switch
-          checked={settings?.registration_open ?? true}
-          loading={saving || settings === null}
-          onChange={toggleRegistration}
-        />
+        <Tooltip title={demoMode ? '演示模式下不可开启' : ''}>
+          <span>
+            <Switch
+              checked={settings?.registration_open ?? !demoMode}
+              loading={saving || settings === null}
+              disabled={demoMode}
+              onChange={toggleRegistration}
+            />
+          </span>
+        </Tooltip>
       </Flex>
     </Card>
   );
 }
 
 function SecurityTab() {
+  const demoMode = useAuth((s) => s.demoMode);
   const [settings, setSettings] = useState<SecuritySettings | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    // 沙箱功能默认开启且暂不开放关闭，加载时强制归一化为开启
-    api<SecuritySettings>('/settings/security')
-      .then((s) => setSettings({ ...s, sandbox_enabled: true }))
-      .catch(() => undefined);
+    api<SecuritySettings>('/settings/security').then(setSettings).catch(() => undefined);
   }, []);
 
   if (!settings) {
@@ -717,10 +730,15 @@ function SecurityTab() {
               每个用户独立沙箱，shell 命令与宿主机隔离；沙箱不可用时自动回退本机执行
             </div>
           </div>
-          <Switch
-            checked={settings.sandbox_enabled}
-            onChange={() => message.info('该功能暂未开放')}
-          />
+          <Tooltip title={demoMode ? '演示模式下不可关闭' : ''}>
+            <span>
+              <Switch
+                checked={settings.sandbox_enabled}
+                disabled={demoMode}
+                onChange={(v) => patch({ sandbox_enabled: v })}
+              />
+            </span>
+          </Tooltip>
         </Flex>
         <Flex justify="space-between" align="center" style={{ marginTop: 16 }}>
           <div>
@@ -731,6 +749,7 @@ function SecurityTab() {
           </div>
           <Switch
             checked={settings.sandbox_network}
+            disabled={!settings.sandbox_enabled}
             onChange={(v) => patch({ sandbox_network: v })}
           />
         </Flex>

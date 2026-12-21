@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     app_name: str = "Gantry"
     data_dir: Path = BACKEND_DIR / "data"
 
+    # Demo mode locks the shared admin password and forces the sandbox on.
+    # Set GANTRY_DEMO_MODE=false for regular self-hosted deployments.
+    demo_mode: bool = True
+
     access_token_expire_minutes: int = 120
     refresh_token_expire_days: int = 7
 

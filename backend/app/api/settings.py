@@ -3,11 +3,12 @@
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.deps import require_admin
 from app.db import get_db
 from app.models import User
 from app.schemas import SecuritySettings, SystemSettingsOut, SystemSettingsUpdate
-from app.services.settings import get_setting, set_setting
+from app.services.settings import get_registration_open, get_security_settings, set_setting
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -16,7 +17,8 @@ router = APIRouter(prefix="/settings", tags=["settings"])
 async def public_settings(db: AsyncSession = Depends(get_db)):
     """Unauthenticated subset needed by the login/register page."""
     return SystemSettingsOut(
-        registration_open=await get_setting(db, "registration_open"),
+        registration_open=await get_registration_open(db),
+        demo_mode=settings.demo_mode,
     )
 
 
@@ -25,7 +27,8 @@ async def read_settings(
     db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)
 ):
     return SystemSettingsOut(
-        registration_open=await get_setting(db, "registration_open"),
+        registration_open=await get_registration_open(db),
+        demo_mode=settings.demo_mode,
     )
 
 
@@ -36,9 +39,12 @@ async def update_settings(
     admin: User = Depends(require_admin),
 ):
     if body.registration_open is not None:
-        await set_setting(db, "registration_open", body.registration_open, admin.id)
+        # Demo mode keeps registration closed even if the client submits true.
+        value = False if settings.demo_mode else body.registration_open
+        await set_setting(db, "registration_open", value, admin.id)
     return SystemSettingsOut(
-        registration_open=await get_setting(db, "registration_open"),
+        registration_open=await get_registration_open(db),
+        demo_mode=settings.demo_mode,
     )
 
 
@@ -46,7 +52,7 @@ async def update_settings(
 async def read_security_settings(
     db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)
 ):
-    return SecuritySettings.model_validate(await get_setting(db, "security_settings"))
+    return SecuritySettings.model_validate(await get_security_settings(db))
 
 
 @router.put("/security", response_model=SecuritySettings)
@@ -56,7 +62,11 @@ async def update_security_settings(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
-    await set_setting(db, "security_settings", body.model_dump(), admin.id)
+    data = body.model_dump()
+    # Demo mode keeps the sandbox on even if the client submits false.
+    if settings.demo_mode:
+        data["sandbox_enabled"] = True
+    await set_setting(db, "security_settings", data, admin.id)
     # Cached agents bake in interrupt rules; rebuild them on next run.
     request.app.state.factory.bump_capabilities()
-    return body
+    return SecuritySettings.model_validate(data)
