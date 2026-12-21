@@ -29,8 +29,8 @@ from langchain.agents.middleware import (
     TodoListMiddleware,
 )
 from langchain_core.messages import SystemMessage
-from langchain_openai import ChatOpenAI
 
+from app.agent.chat_model import ChatOpenAICompat
 from app.agent.sandbox import DockerSandbox, ensure_sandbox_ready
 from app.agent.tools import ask_user, make_schedule_tool
 from app.core.config import settings
@@ -249,7 +249,7 @@ class AgentFactory:
             # Feeds deepagents' summarization defaults: fraction-based trigger
             # (85%) / keep (10%) instead of the fixed 170k-token fallback.
             model_kwargs["profile"] = {"max_input_tokens": config.max_input_tokens}
-        model = ChatOpenAI(
+        model = ChatOpenAICompat(
             base_url=config.base_url,
             api_key=decrypt_secret(config.api_key_enc),
             model=config.model_name,

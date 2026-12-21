@@ -45,6 +45,15 @@ PROVIDERS: list[dict[str, Any]] = [
         },
     },
     {
+        "id": "volcengine",
+        "label": "火山方舟（豆包）",
+        # doubao-seed-1.6+ 支持请求级 thinking 开关，与智谱同构
+        "thinking": {
+            "on": {"extra_body": {"thinking": {"type": "enabled"}}},
+            "off": {"extra_body": {"thinking": {"type": "disabled"}}},
+        },
+    },
+    {
         "id": "siliconflow",
         "label": "硅基流动",
         "thinking": {

@@ -12,7 +12,7 @@ import {
   ToolOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Collapse, Flex, Input, Modal, Tag, message } from 'antd';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Block, BlockStatus } from '../../api/types';
 import { useChat } from '../../stores/chat';
 import Markdown from './Markdown';
@@ -31,6 +31,12 @@ function StatusIcon({ status }: { status: BlockStatus }) {
 }
 
 function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
+  const textRef = useRef<HTMLDivElement>(null);
+  // 流式期间滚动条始终贴底，展示最新思考内容。
+  useEffect(() => {
+    const el = textRef.current;
+    if (el && live) el.scrollTop = el.scrollHeight;
+  }, [text, live]);
   return (
     <Collapse
       ghost
@@ -45,7 +51,11 @@ function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
               <BulbOutlined /> 深度思考{live ? '中…' : ''}
             </span>
           ),
-          children: <div className="block-reasoning-text">{text || '…'}</div>,
+          children: (
+            <div className="block-reasoning-text" ref={textRef}>
+              {text || '…'}
+            </div>
+          ),
         },
       ]}
     />

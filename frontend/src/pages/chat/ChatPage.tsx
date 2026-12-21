@@ -137,6 +137,9 @@ export default function ChatPage() {
   const [filesOpen, setFilesOpen] = useState(false);
   const narrow = useMediaQuery(NARROW_QUERY);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Stick-to-bottom: follow streaming output only while the user stays near
+  // the bottom; scrolling up to read history must not be yanked back down.
+  const stickToBottomRef = useRef(true);
   const busy = runStatus !== 'idle';
   const active = conversations.find((c) => c.id === activeId);
   const defaultModel = models.find((m) => m.is_default);
@@ -159,9 +162,19 @@ export default function ChatPage() {
   }, [activeId, checkBackendRun]);
 
   useEffect(() => {
+    stickToBottomRef.current = true;
+  }, [activeId]);
+
+  useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
+
+  const onMessagesScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  };
 
   const handleSend = async (text: string) => {
     if (!text.trim() || busy) return;
@@ -170,6 +183,7 @@ export default function ChatPage() {
       return;
     }
     setInput('');
+    stickToBottomRef.current = true;
     const pending = attachments;
     setAttachments([]);
     try {
@@ -259,7 +273,7 @@ export default function ChatPage() {
           </Flex>
         </div>
 
-        <div className="chat-messages" ref={scrollRef}>
+        <div className="chat-messages" ref={scrollRef} onScroll={onMessagesScroll}>
           {loadingMessages ? (
             <div className="chat-empty">
               <Spin />

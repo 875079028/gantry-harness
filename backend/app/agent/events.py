@@ -143,13 +143,18 @@ class EventTranslator:
                 text = block.get("text") or ""
                 if text:
                     pieces.append(("text", text))
-        if not pieces:
-            # Fallback for providers without content_blocks support.
+        if not any(t == "reasoning" for t, _ in pieces):
+            # OpenAI-compatible providers (GLM / DashScope / Ark / vLLM) stream
+            # thinking as delta.reasoning_content, which ChatOpenAICompat keeps
+            # in additional_kwargs; content_blocks never surfaces it, so pick
+            # it up even when the same chunk also carries text.
             reasoning = (getattr(chunk, "additional_kwargs", {}) or {}).get(
                 "reasoning_content"
             )
             if reasoning:
-                pieces.append(("reasoning", reasoning))
+                pieces.insert(0, ("reasoning", reasoning))
+        if not any(t == "text" for t, _ in pieces):
+            # Fallback for providers without content_blocks support.
             content = getattr(chunk, "content", "")
             if isinstance(content, str) and content:
                 pieces.append(("text", content))
