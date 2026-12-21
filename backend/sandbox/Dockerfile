@@ -8,7 +8,7 @@ FROM node:20-slim
 ARG APT_MIRROR=deb.debian.org
 RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
-    && apt-get install -y --no-install-recommends python3 git \
+    && apt-get install -y --no-install-recommends python3 git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 CMD ["sleep", "infinity"]
