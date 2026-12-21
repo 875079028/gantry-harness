@@ -11,6 +11,7 @@
 -  :octopus: Skill（zip 安装）与 MCP 服务管理
 -  :closed_book: 大模型与 Embedding 模型配置管理。
 -  :books: 知识库 / 定时任务菜单已预留，后续版本实现。
+-   :sailboat: 子agent，上下文不爆炸。
 
 ![图片说明](docs/demo.png)
 ![图片说明](docs/demo2.png)
