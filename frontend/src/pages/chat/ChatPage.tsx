@@ -9,7 +9,7 @@ import {
 } from '@ant-design/icons';
 import { Sender, Welcome } from '@ant-design/x';
 import { Alert, Avatar, Button, Drawer, Flex, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import BlocksRenderer from '../../components/chat/BlocksRenderer';
 import FilePanel from '../../components/chat/FilePanel';
 import { api } from '../../api/client';
@@ -73,13 +73,36 @@ function FileChip({
   );
 }
 
-function AssistantMessage({ msg, live }: { msg: Message; live: boolean }) {
+// History rows keep their message reference across store updates, so memo
+// skips re-rendering (and re-parsing markdown for) the whole list per delta.
+const UserMessage = memo(function UserMessage({ msg }: { msg: Message }) {
+  return (
+    <div className="msg-row msg-user">
+      <div className="msg-user-wrap">
+        {(msg.blocks_json ?? [])
+          .filter((b) => b.type === 'attachments')
+          .flatMap((b) => (b.type === 'attachments' ? b.files : []))
+          .map((f) => (
+            <FileChip key={f.id} file={f} />
+          ))}
+        <div className="msg-user-bubble">{msg.content}</div>
+      </div>
+    </div>
+  );
+});
+
+const AssistantMessage = memo(function AssistantMessage({ msg, live }: { msg: Message; live: boolean }) {
   const blocks = msg.blocks_json ?? [];
+  // Stable identity so memoized block cards survive live-message re-renders.
+  const source = useMemo(
+    () => ({ conversationId: msg.conversation_id, messageId: msg.id }),
+    [msg.conversation_id, msg.id],
+  );
   return (
     <div className="msg-row msg-assistant">
       <Avatar src={logo} shape="square" size={32} style={{ flexShrink: 0 }} />
       <div className="msg-body">
-        <BlocksRenderer blocks={blocks} live={live && msg.status === 'running'} />
+        <BlocksRenderer blocks={blocks} live={live && msg.status === 'running'} source={source} />
         {msg.status === 'running' && blocks.length === 0 && (
           <span style={{ color: '#9ca3af', fontSize: 13 }}>
             <LoadingOutlined spin /> 正在思考…
@@ -112,7 +135,7 @@ function AssistantMessage({ msg, live }: { msg: Message; live: boolean }) {
       </div>
     </div>
   );
-}
+});
 
 export default function ChatPage() {
   const {
@@ -122,6 +145,9 @@ export default function ChatPage() {
     models,
     runStatus,
     loadingMessages,
+    msgHasMore,
+    loadingMoreMessages,
+    loadMoreMessages,
     draftPermissionMode,
     loadModels,
     patchConversation,
@@ -140,6 +166,9 @@ export default function ChatPage() {
   // Stick-to-bottom: follow streaming output only while the user stays near
   // the bottom; scrolling up to read history must not be yanked back down.
   const stickToBottomRef = useRef(true);
+  // Distance-from-bottom captured before prepending an older page; restoring
+  // it after render keeps the viewport parked on the same messages.
+  const prependAnchorRef = useRef<number | null>(null);
   const busy = runStatus !== 'idle';
   const active = conversations.find((c) => c.id === activeId);
   const defaultModel = models.find((m) => m.is_default);
@@ -163,17 +192,50 @@ export default function ChatPage() {
 
   useEffect(() => {
     stickToBottomRef.current = true;
+    prependAnchorRef.current = null;
   }, [activeId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    if (prependAnchorRef.current !== null) {
+      el.scrollTop = el.scrollHeight - prependAnchorRef.current;
+      prependAnchorRef.current = null;
+    } else if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+    // A page too short to overflow has no scrollbar to trigger top-paging:
+    // keep fetching older pages until it fills the viewport or history ends.
+    const s = useChat.getState();
+    if (
+      s.messages.length > 0 &&
+      !s.loadingMessages &&
+      s.msgHasMore &&
+      !s.loadingMoreMessages &&
+      el.scrollHeight <= el.clientHeight + 1
+    ) {
+      prependAnchorRef.current = el.scrollHeight - el.scrollTop;
+      void s.loadMoreMessages().catch(() => {
+        prependAnchorRef.current = null;
+      });
+    }
   }, [messages]);
 
   const onMessagesScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    if (
+      el.scrollTop < 40 &&
+      msgHasMore &&
+      !loadingMoreMessages &&
+      prependAnchorRef.current === null
+    ) {
+      prependAnchorRef.current = el.scrollHeight - el.scrollTop;
+      void loadMoreMessages().catch(() => {
+        prependAnchorRef.current = null;
+      });
+    }
   };
 
   const handleSend = async (text: string) => {
@@ -293,27 +355,24 @@ export default function ChatPage() {
               )}
             </div>
           ) : (
-            messages.map((msg, idx) =>
-              msg.role === 'user' ? (
-                <div key={msg.id} className="msg-row msg-user">
-                  <div className="msg-user-wrap">
-                    {(msg.blocks_json ?? [])
-                      .filter((b) => b.type === 'attachments')
-                      .flatMap((b) => (b.type === 'attachments' ? b.files : []))
-                      .map((f) => (
-                        <FileChip key={f.id} file={f} />
-                      ))}
-                    <div className="msg-user-bubble">{msg.content}</div>
-                  </div>
-                </div>
-              ) : (
-                <AssistantMessage
-                  key={msg.id}
-                  msg={msg}
-                  live={busy && idx === messages.length - 1}
-                />
-              ),
-            )
+            <>
+              {loadingMoreMessages && (
+                <Flex justify="center" style={{ padding: '4px 0 8px' }}>
+                  <Spin size="small" />
+                </Flex>
+              )}
+              {messages.map((msg, idx) =>
+                msg.role === 'user' ? (
+                  <UserMessage key={msg.id} msg={msg} />
+                ) : (
+                  <AssistantMessage
+                    key={msg.id}
+                    msg={msg}
+                    live={busy && idx === messages.length - 1}
+                  />
+                ),
+              )}
+            </>
           )}
         </div>
 

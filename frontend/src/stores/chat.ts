@@ -15,6 +15,7 @@ import type {
 export type RunStatus = 'idle' | 'running' | 'waiting_user';
 
 const CONV_PAGE_SIZE = 20;
+const MSG_PAGE_SIZE = 20;
 
 interface ChatState {
   conversations: Conversation[];
@@ -24,6 +25,8 @@ interface ChatState {
   convQuery: string;
   activeId: number | null;
   messages: Message[];
+  msgHasMore: boolean;
+  loadingMoreMessages: boolean;
   models: ModelConfig[];
   runStatus: RunStatus;
   loadingMessages: boolean;
@@ -36,6 +39,7 @@ interface ChatState {
   loadModels: () => Promise<void>;
   createConversation: () => Promise<number | null>;
   selectConversation: (id: number) => Promise<void>;
+  loadMoreMessages: () => Promise<void>;
   checkBackendRun: () => Promise<void>;
   deleteConversation: (id: number) => Promise<void>;
   patchConversation: (
@@ -275,9 +279,13 @@ export const useChat = create<ChatState>((set, get) => {
     if (get().activeId !== convId) return;
     closeCurrentStream();
     try {
-      const messages = await api<Message[]>(`/conversations/${convId}/messages`);
+      // Keep the loaded history depth (backend caps at 100).
+      const limit = Math.min(100, Math.max(MSG_PAGE_SIZE, get().messages.length));
+      const messages = await api<Message[]>(
+        `/conversations/${convId}/messages?limit=${limit}`,
+      );
       if (get().activeId !== convId) return;
-      set({ messages, runStatus: 'idle' });
+      set({ messages, runStatus: 'idle', msgHasMore: messages.length === limit });
     } catch {
       set({ runStatus: 'idle' });
     }
@@ -344,11 +352,15 @@ export const useChat = create<ChatState>((set, get) => {
   const loadAndAttach = async (id: number) => {
     try {
       const [messages, run] = await Promise.all([
-        api<Message[]>(`/conversations/${id}/messages`),
+        api<Message[]>(`/conversations/${id}/messages?limit=${MSG_PAGE_SIZE}`),
         api<RunInfo | null>(`/conversations/${id}/run`),
       ]);
       if (get().activeId !== id) return;
-      set({ messages, loadingMessages: false });
+      set({
+        messages,
+        loadingMessages: false,
+        msgHasMore: messages.length === MSG_PAGE_SIZE,
+      });
       if (run && (run.status === 'running' || run.status === 'waiting_user')) {
         set({ runStatus: run.status === 'waiting_user' ? 'waiting_user' : 'running' });
         const last = messages[messages.length - 1];
@@ -384,6 +396,8 @@ export const useChat = create<ChatState>((set, get) => {
     convQuery: '',
     activeId: null,
     messages: [],
+    msgHasMore: false,
+    loadingMoreMessages: false,
     models: [],
     runStatus: 'idle',
     loadingMessages: false,
@@ -457,8 +471,43 @@ export const useChat = create<ChatState>((set, get) => {
     selectConversation: async (id) => {
       if (get().activeId === id) return;
       closeCurrentStream();
-      set({ activeId: id, messages: [], runStatus: 'idle', loadingMessages: true });
+      set({
+        activeId: id,
+        messages: [],
+        msgHasMore: false,
+        runStatus: 'idle',
+        loadingMessages: true,
+      });
       await loadAndAttach(id);
+    },
+
+    loadMoreMessages: async () => {
+      const { activeId, messages, msgHasMore, loadingMoreMessages, loadingMessages } = get();
+      if (
+        activeId === null ||
+        !msgHasMore ||
+        loadingMoreMessages ||
+        loadingMessages ||
+        messages.length === 0
+      ) {
+        return;
+      }
+      set({ loadingMoreMessages: true });
+      try {
+        const older = await api<Message[]>(
+          `/conversations/${activeId}/messages?limit=${MSG_PAGE_SIZE}&before_seq=${messages[0].seq}`,
+        );
+        if (get().activeId !== activeId) return;
+        set((s) => {
+          const seen = new Set(s.messages.map((m) => m.id));
+          return {
+            messages: [...older.filter((m) => !seen.has(m.id)), ...s.messages],
+            msgHasMore: older.length === MSG_PAGE_SIZE,
+          };
+        });
+      } finally {
+        set({ loadingMoreMessages: false });
+      }
     },
 
     checkBackendRun: async () => {
@@ -483,7 +532,7 @@ export const useChat = create<ChatState>((set, get) => {
       await api(`/conversations/${id}`, { method: 'DELETE' });
       if (get().activeId === id) {
         closeCurrentStream();
-        set({ activeId: null, messages: [], runStatus: 'idle' });
+        set({ activeId: null, messages: [], msgHasMore: false, runStatus: 'idle' });
       }
       set((s) => ({ conversations: s.conversations.filter((c) => c.id !== id) }));
       // Refill from the server so the list keeps its loaded depth: a shrunken
@@ -588,7 +637,7 @@ export const useChat = create<ChatState>((set, get) => {
 
     newChat: () => {
       closeCurrentStream();
-      set({ activeId: null, messages: [], runStatus: 'idle' });
+      set({ activeId: null, messages: [], msgHasMore: false, runStatus: 'idle' });
     },
   };
 });

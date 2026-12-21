@@ -11,8 +11,9 @@ import {
   SafetyOutlined,
   ToolOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Collapse, Flex, Input, Modal, Tag, message } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Collapse, Flex, Input, Modal, Spin, Tag, message } from 'antd';
+import { memo, useEffect, useRef, useState } from 'react';
+import { api } from '../../api/client';
 import type { Block, BlockStatus } from '../../api/types';
 import { useChat } from '../../stores/chat';
 import Markdown from './Markdown';
@@ -30,19 +31,58 @@ function StatusIcon({ status }: { status: BlockStatus }) {
   }
 }
 
-function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
+/** Where a block lives, for lazily fetching its full (unslimmed) content. */
+interface BlockSource {
+  conversationId: number;
+  messageId: number;
+}
+
+function fullBlockUrl(blockId: string, { conversationId, messageId }: BlockSource) {
+  return `/conversations/${conversationId}/messages/${messageId}/blocks/${blockId}`;
+}
+
+const ReasoningBlock = memo(function ReasoningBlock({
+  block,
+  live,
+  source,
+}: {
+  block: Extract<Block, { type: 'reasoning' }>;
+  live: boolean;
+  source: BlockSource;
+}) {
   const textRef = useRef<HTMLDivElement>(null);
+  // History payloads cap reasoning text; expand fetches the full block once.
+  const [fullText, setFullText] = useState<string | null>(null);
+  const fetchingRef = useRef(false);
+  const text = fullText ?? block.text;
   // 流式期间滚动条始终贴底，展示最新思考内容。
   useEffect(() => {
     const el = textRef.current;
     if (el && live) el.scrollTop = el.scrollHeight;
   }, [text, live]);
+
+  const loadFull = () => {
+    if (!block.text_truncated || fullText !== null || fetchingRef.current) return;
+    fetchingRef.current = true;
+    api<Block>(fullBlockUrl(block.id, source))
+      .then((b) => {
+        if (b.type === 'reasoning') setFullText(b.text);
+      })
+      .catch(() => {
+        fetchingRef.current = false;
+        message.error('加载完整思考内容失败');
+      });
+  };
+
   return (
     <Collapse
       ghost
       size="small"
       className="block-reasoning"
       defaultActiveKey={live ? ['reasoning'] : []}
+      onChange={(keys) => {
+        if ((Array.isArray(keys) ? keys : [keys]).includes('reasoning')) loadFull();
+      }}
       items={[
         {
           key: 'reasoning',
@@ -60,9 +100,64 @@ function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
       ]}
     />
   );
+});
+
+/** Mounted only when the card expands: stringify args lazily and fetch the
+ * full block when the history payload dropped oversized arguments. */
+function ToolDetail({
+  block,
+  source,
+}: {
+  block: Extract<Block, { type: 'tool' }>;
+  source: BlockSource;
+}) {
+  const [fullArgs, setFullArgs] = useState<Record<string, unknown> | null>(null);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    if (!block.args_truncated) return;
+    let cancelled = false;
+    setLoading(true);
+    api<Block>(fullBlockUrl(block.id, source))
+      .then((b) => {
+        if (!cancelled && b.type === 'tool') setFullArgs(b.args);
+      })
+      .catch(() => {
+        if (!cancelled) message.error('加载完整工具参数失败');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [block.id, block.args_truncated, source]);
+  return (
+    <div className="block-tool-detail">
+      <div style={{ color: '#9ca3af' }}>参数</div>
+      {loading ? (
+        <Spin size="small" />
+      ) : (
+        <pre>{JSON.stringify(fullArgs ?? block.args, null, 2)}</pre>
+      )}
+      {block.result !== undefined && (
+        <>
+          <div style={{ color: '#9ca3af', marginTop: 8 }}>
+            结果{block.result_truncated ? '（已截断）' : ''}
+          </div>
+          <pre>{block.result || '(空)'}</pre>
+        </>
+      )}
+    </div>
+  );
 }
 
-function ToolBlock({ block }: { block: Extract<Block, { type: 'tool' }> }) {
+const ToolBlock = memo(function ToolBlock({
+  block,
+  source,
+}: {
+  block: Extract<Block, { type: 'tool' }>;
+  source: BlockSource;
+}) {
   return (
     <Collapse
       ghost
@@ -82,27 +177,20 @@ function ToolBlock({ block }: { block: Extract<Block, { type: 'tool' }> }) {
               </span>
             </Flex>
           ),
-          children: (
-            <div className="block-tool-detail">
-              <div style={{ color: '#9ca3af' }}>参数</div>
-              <pre>{JSON.stringify(block.args, null, 2)}</pre>
-              {block.result !== undefined && (
-                <>
-                  <div style={{ color: '#9ca3af', marginTop: 8 }}>
-                    结果{block.result_truncated ? '（已截断）' : ''}
-                  </div>
-                  <pre>{block.result || '(空)'}</pre>
-                </>
-              )}
-            </div>
-          ),
+          children: <ToolDetail block={block} source={source} />,
         },
       ]}
     />
   );
-}
+});
 
-function PlanBlock({ block, live }: { block: Extract<Block, { type: 'plan' }>; live: boolean }) {
+const PlanBlock = memo(function PlanBlock({
+  block,
+  live,
+}: {
+  block: Extract<Block, { type: 'plan' }>;
+  live: boolean;
+}) {
   return (
     <div className="block-plan">
       <div className="block-plan-title">
@@ -125,9 +213,13 @@ function PlanBlock({ block, live }: { block: Extract<Block, { type: 'plan' }>; l
       ))}
     </div>
   );
-}
+});
 
-function InterruptCard({ block }: { block: Extract<Block, { type: 'interrupt' }> }) {
+const InterruptCard = memo(function InterruptCard({
+  block,
+}: {
+  block: Extract<Block, { type: 'interrupt' }>;
+}) {
   const resumeInterrupt = useChat((s) => s.resumeInterrupt);
   // Structured questions (one input each); old blocks fall back to the prompt text.
   const questions =
@@ -314,26 +406,28 @@ function InterruptCard({ block }: { block: Extract<Block, { type: 'interrupt' }>
       )}
     </div>
   );
-}
+});
 
 function BlockView({
   block,
   allBlocks,
   live,
+  source,
 }: {
   block: Block;
   allBlocks: Block[];
   live: boolean;
+  source: BlockSource;
 }) {
   switch (block.type) {
     case 'reasoning':
-      return <ReasoningBlock text={block.text} live={live} />;
+      return <ReasoningBlock block={block} live={live} source={source} />;
     case 'text':
       return <Markdown text={block.text} />;
     case 'notice':
       return <Alert type="warning" showIcon message={block.text} style={{ margin: '6px 0' }} />;
     case 'tool':
-      return <ToolBlock block={block} />;
+      return <ToolBlock block={block} source={source} />;
     case 'plan':
       return <PlanBlock block={block} live={live} />;
     case 'interrupt':
@@ -350,7 +444,13 @@ function BlockView({
           {children.length > 0 && (
             <div className="block-children">
               {children.map((child) => (
-                <BlockView key={child.id} block={child} allBlocks={allBlocks} live={live} />
+                <BlockView
+                  key={child.id}
+                  block={child}
+                  allBlocks={allBlocks}
+                  live={live}
+                  source={source}
+                />
               ))}
             </div>
           )}
@@ -360,12 +460,20 @@ function BlockView({
   }
 }
 
-export default function BlocksRenderer({ blocks, live }: { blocks: Block[]; live: boolean }) {
+export default function BlocksRenderer({
+  blocks,
+  live,
+  source,
+}: {
+  blocks: Block[];
+  live: boolean;
+  source: BlockSource;
+}) {
   const topLevel = blocks.filter((b) => !b.parent_block_id);
   return (
     <>
       {topLevel.map((block) => (
-        <BlockView key={block.id} block={block} allBlocks={blocks} live={live} />
+        <BlockView key={block.id} block={block} allBlocks={blocks} live={live} source={source} />
       ))}
     </>
   );

@@ -77,7 +77,7 @@ interface BlockBase {
 }
 
 export type Block =
-  | (BlockBase & { type: 'reasoning'; text: string })
+  | (BlockBase & { type: 'reasoning'; text: string; text_truncated?: boolean })
   | (BlockBase & { type: 'text'; text: string })
   | (BlockBase & { type: 'notice'; text: string })
   | (BlockBase & {
@@ -86,6 +86,8 @@ export type Block =
       name: string;
       kind: string;
       args: Record<string, unknown>;
+      /** History payload dropped oversized args; fetch the full block on expand. */
+      args_truncated?: boolean;
       status: BlockStatus;
       result?: string;
       result_truncated?: boolean;

@@ -44,7 +44,8 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173",
     ]
 
-    # Max chars of a tool result pushed over SSE; full result stays in blocks_json.
+    # Max chars kept for a tool result preview / oversized history fields
+    # (tool args, reasoning text); full blocks are fetched lazily on expand.
     tool_result_preview_chars: int = 2000
 
     # LangGraph super-step ceiling. deepagents' middleware chain (todos,

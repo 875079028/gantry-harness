@@ -1,10 +1,14 @@
 """Conversation / message CRUD + chat SSE / stop / resume endpoints."""
 
+import json
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.deps import get_current_user
 from app.db import get_db
 from app.models import (
@@ -170,19 +174,73 @@ async def delete_conversation(
             pass
 
 
+def _slim_history_blocks(blocks: list[dict] | None) -> list[dict] | None:
+    """Cap oversized tool args / reasoning text in history payloads.
+
+    Tool results are already stored as previews; the remaining weight comes
+    from full tool arguments (e.g. write_file contents) and long thinking
+    text. Truncated blocks carry a flag so the frontend lazily fetches the
+    full block on expand. Never mutate the ORM-owned dicts in place.
+    """
+    if not blocks:
+        return blocks
+    limit = settings.tool_result_preview_chars
+    out: list[dict] = []
+    for block in blocks:
+        if block.get("type") == "tool":
+            args = block.get("args") or {}
+            if len(json.dumps(args, ensure_ascii=False)) > limit:
+                block = {**block, "args": {}, "args_truncated": True}
+        elif block.get("type") == "reasoning":
+            text = block.get("text") or ""
+            if len(text) > limit:
+                block = {**block, "text": text[:limit], "text_truncated": True}
+        out.append(block)
+    return out
+
+
 @router.get("/{conversation_id}/messages", response_model=list[MessageOut])
 async def list_messages(
     conversation_id: int,
+    limit: int = Query(20, ge=1, le=100),
+    before_seq: int | None = Query(None, ge=1),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """Latest page of history (ascending); older pages via before_seq."""
     await _get_owned(db, conversation_id, user)
-    stmt = (
-        select(Message)
-        .where(Message.conversation_id == conversation_id)
-        .order_by(Message.seq)
+    stmt = select(Message).where(Message.conversation_id == conversation_id)
+    if before_seq is not None:
+        stmt = stmt.where(Message.seq < before_seq)
+    stmt = stmt.order_by(Message.seq.desc()).limit(limit)
+    msgs = list(reversed((await db.scalars(stmt)).all()))
+    out: list[MessageOut] = []
+    for msg in msgs:
+        item = MessageOut.model_validate(msg)
+        item.blocks_json = _slim_history_blocks(item.blocks_json)
+        out.append(item)
+    return out
+
+
+@router.get("/{conversation_id}/messages/{message_id}/blocks/{block_id}")
+async def get_message_block(
+    conversation_id: int,
+    message_id: int,
+    block_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Full (unslimmed) block, fetched lazily when a card is expanded."""
+    await _get_owned(db, conversation_id, user)
+    msg = await db.get(Message, message_id)
+    if msg is None or msg.conversation_id != conversation_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "消息不存在")
+    block = next(
+        (b for b in (msg.blocks_json or []) if b.get("id") == block_id), None
     )
-    return (await db.scalars(stmt)).all()
+    if block is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "内容块不存在")
+    return block
 
 
 @router.get("/{conversation_id}/run", response_model=RunOut | None)
