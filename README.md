@@ -58,6 +58,11 @@ gantry/
         └── components/ # 布局 + 聊天 blocks 渲染器
 ```
 
+## 部署资源
+
+- **资源要求**：2 核 CPU / 2 GB 内存即可部署运行，轻量低耗。
+- **支持平台**：Linux、Windows、macOS、开发板（如树莓派等 ARM 设备）。
+
 ## 环境要求
 
 - Python **3.11+**
