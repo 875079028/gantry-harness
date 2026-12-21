@@ -13,6 +13,7 @@ import {
   UserOutlined,
 } from '@ant-design/icons';
 import {
+  Alert,
   Avatar,
   Button,
   Dropdown,
@@ -79,10 +80,25 @@ export default function AppLayout() {
   const [searchText, setSearchText] = useState('');
   const [usage, setUsage] = useState<UsageStats | null>(null);
   const searchTimer = useRef<number | undefined>(undefined);
+  const historyListRef = useRef<HTMLDivElement>(null);
+  // List length when the last auto-fill started. A failed or fully deduped page
+  // leaves the length unchanged; keying on it prevents endless retry loops.
+  const fillAttemptLenRef = useRef(-1);
 
   useEffect(() => {
     void loadConversations();
   }, [loadConversations]);
+
+  // Scroll paging needs an overflowing list. After deletes (or on tall screens)
+  // the loaded history may fit without scrolling, so pull the next page here.
+  useEffect(() => {
+    const el = historyListRef.current;
+    if (!el || !convHasMore || convLoading) return;
+    if (el.scrollHeight > el.clientHeight) return;
+    if (fillAttemptLenRef.current === conversations.length) return;
+    fillAttemptLenRef.current = conversations.length;
+    void loadMoreConversations().catch(() => undefined);
+  }, [conversations, convHasMore, convLoading, loadMoreConversations]);
 
   useEffect(() => {
     let alive = true;
@@ -212,7 +228,7 @@ export default function AppLayout() {
               />
             </div>
           )}
-          <div className="history-list" onScroll={onHistoryScroll}>
+          <div className="history-list" ref={historyListRef} onScroll={onHistoryScroll}>
             {conversations.map((conv) => (
               <div
                 key={conv.id}
@@ -360,47 +376,58 @@ export default function AppLayout() {
           >
             <Input placeholder="昵称（1-6 个汉字）" maxLength={6} />
           </Form.Item>
-          <Form.Item
-            name="old_password"
-            label="原密码"
-            dependencies={['new_password']}
-            rules={[
-              ({ getFieldValue }) => ({
-                required: !!getFieldValue('new_password'),
-                message: '请输入原密码',
-              }),
-            ]}
-          >
-            <Input.Password placeholder="不改密码可留空" autoComplete="current-password" />
-          </Form.Item>
-          <Form.Item
-            name="new_password"
-            label="新密码"
-            rules={[{ min: 6, message: '密码至少 6 位' }]}
-          >
-            <Input.Password placeholder="留空则不修改密码" autoComplete="new-password" />
-          </Form.Item>
-          <Form.Item
-            name="confirm"
-            label="确认新密码"
-            dependencies={['new_password']}
-            rules={[
-              ({ getFieldValue }) => ({
-                required: !!getFieldValue('new_password'),
-                message: '请确认新密码',
-              }),
-              ({ getFieldValue }) => ({
-                validator(_, value) {
-                  if (!value || getFieldValue('new_password') === value) {
-                    return Promise.resolve();
-                  }
-                  return Promise.reject(new Error('两次输入的密码不一致'));
-                },
-              }),
-            ]}
-          >
-            <Input.Password autoComplete="new-password" />
-          </Form.Item>
+          {user?.role === 'admin' ? (
+            // 管理员密码仅允许通过数据库修改，页面不提供改密入口。
+            <Alert
+              type="info"
+              showIcon
+              message="管理员密码不支持在页面修改，如需变更请通过数据库操作。"
+            />
+          ) : (
+            <>
+              <Form.Item
+                name="old_password"
+                label="原密码"
+                dependencies={['new_password']}
+                rules={[
+                  ({ getFieldValue }) => ({
+                    required: !!getFieldValue('new_password'),
+                    message: '请输入原密码',
+                  }),
+                ]}
+              >
+                <Input.Password placeholder="不改密码可留空" autoComplete="current-password" />
+              </Form.Item>
+              <Form.Item
+                name="new_password"
+                label="新密码"
+                rules={[{ min: 6, message: '密码至少 6 位' }]}
+              >
+                <Input.Password placeholder="留空则不修改密码" autoComplete="new-password" />
+              </Form.Item>
+              <Form.Item
+                name="confirm"
+                label="确认新密码"
+                dependencies={['new_password']}
+                rules={[
+                  ({ getFieldValue }) => ({
+                    required: !!getFieldValue('new_password'),
+                    message: '请确认新密码',
+                  }),
+                  ({ getFieldValue }) => ({
+                    validator(_, value) {
+                      if (!value || getFieldValue('new_password') === value) {
+                        return Promise.resolve();
+                      }
+                      return Promise.reject(new Error('两次输入的密码不一致'));
+                    },
+                  }),
+                ]}
+              >
+                <Input.Password autoComplete="new-password" />
+              </Form.Item>
+            </>
+          )}
         </Form>
       </Modal>
     </Layout>

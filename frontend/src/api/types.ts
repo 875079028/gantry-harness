@@ -79,6 +79,7 @@ interface BlockBase {
 export type Block =
   | (BlockBase & { type: 'reasoning'; text: string })
   | (BlockBase & { type: 'text'; text: string })
+  | (BlockBase & { type: 'notice'; text: string })
   | (BlockBase & {
       type: 'tool';
       tool_call_id: string;
@@ -243,6 +244,7 @@ export type SSEEvent =
       };
     }
   | { type: 'plan_update'; payload: { block_id: string; todos: TodoItem[] } }
+  | { type: 'notice'; payload: { block_id: string; text: string } }
   | {
       type: 'subagent_start';
       payload: { block_id: string; name: string; description: string };

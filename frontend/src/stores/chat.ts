@@ -136,6 +136,16 @@ function applyEvent(
     case 'content_delta':
       upsertText(ev.payload.block_id, 'text', ev.payload.text);
       break;
+    case 'notice':
+      patchBlocks((blocks) => {
+        // Buffer replay may re-deliver the notice: dedupe by block id.
+        if (blocks.some((b) => b.id === ev.payload.block_id)) return blocks;
+        return [
+          ...blocks,
+          { id: ev.payload.block_id, type: 'notice', text: ev.payload.text } as Block,
+        ];
+      });
+      break;
     case 'tool_call_start':
       patchBlocks((blocks) => {
         // Resume re-execution / buffer replay reuses the same card: skip.
@@ -475,6 +485,9 @@ export const useChat = create<ChatState>((set, get) => {
         set({ activeId: null, messages: [], runStatus: 'idle' });
       }
       set((s) => ({ conversations: s.conversations.filter((c) => c.id !== id) }));
+      // Refill from the server so the list keeps its loaded depth: a shrunken
+      // list may no longer overflow the sidebar, which disables scroll paging.
+      void get().loadConversations();
     },
 
     switchModel: async (modelId) => {

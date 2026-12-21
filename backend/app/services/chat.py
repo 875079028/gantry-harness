@@ -103,10 +103,17 @@ async def _get_agent(
 
 def _make_finalize(handle: RunHandle, translator: EventTranslator):
     async def finalize(status_value: str, error: str | None = None) -> None:
+        notice: dict | None = None
         if status_value == RunStatus.STOPPED:
             translator.mark_unfinished("stopped")
         elif status_value == RunStatus.ERROR:
             translator.mark_unfinished("error")
+        elif status_value == RunStatus.DONE:
+            # A normal end with no reply text (e.g. provider content filter
+            # returning empty content) must still show a friendly hint.
+            text = translator.empty_reply_notice()
+            if text:
+                notice = translator.add_notice(text)
         async with SessionLocal() as db:
             await db.execute(
                 update(Message)
@@ -135,6 +142,8 @@ def _make_finalize(handle: RunHandle, translator: EventTranslator):
             RunStatus.STOPPED: ("run_stopped", {}),
             RunStatus.ERROR: ("run_error", {"message": error or "运行失败"}),
         }[status_value]
+        if notice is not None:
+            handle.publish("notice", {"block_id": notice["id"], "text": notice["text"]})
         handle.publish(*terminal)
 
     return finalize

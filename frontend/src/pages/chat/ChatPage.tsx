@@ -8,7 +8,7 @@ import {
   UnlockOutlined,
 } from '@ant-design/icons';
 import { Sender, Welcome } from '@ant-design/x';
-import { Avatar, Button, Drawer, Flex, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
+import { Alert, Avatar, Button, Drawer, Flex, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import BlocksRenderer from '../../components/chat/BlocksRenderer';
 import FilePanel from '../../components/chat/FilePanel';
@@ -84,6 +84,14 @@ function AssistantMessage({ msg, live }: { msg: Message; live: boolean }) {
           <span style={{ color: '#9ca3af', fontSize: 13 }}>
             <LoadingOutlined spin /> 正在思考…
           </span>
+        )}
+        {msg.status === 'done' && blocks.length === 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            message="模型未返回任何内容，可能触发了内容安全过滤。请调整提问方式后重试。"
+            style={{ margin: '6px 0' }}
+          />
         )}
         {msg.status === 'error' && (
           <div style={{ color: '#ef4444', fontSize: 13, marginTop: 6 }}>

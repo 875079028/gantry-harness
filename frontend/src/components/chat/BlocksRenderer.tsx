@@ -11,7 +11,7 @@ import {
   SafetyOutlined,
   ToolOutlined,
 } from '@ant-design/icons';
-import { Button, Collapse, Flex, Input, Modal, Tag, message } from 'antd';
+import { Alert, Button, Collapse, Flex, Input, Modal, Tag, message } from 'antd';
 import { useState } from 'react';
 import type { Block, BlockStatus } from '../../api/types';
 import { useChat } from '../../stores/chat';
@@ -320,6 +320,8 @@ function BlockView({
       return <ReasoningBlock text={block.text} live={live} />;
     case 'text':
       return <Markdown text={block.text} />;
+    case 'notice':
+      return <Alert type="warning" showIcon message={block.text} style={{ margin: '6px 0' }} />;
     case 'tool':
       return <ToolBlock block={block} />;
     case 'plan':

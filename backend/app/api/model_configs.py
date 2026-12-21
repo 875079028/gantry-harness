@@ -127,8 +127,22 @@ async def update_config(
             config.api_key_enc = encrypt_secret(api_key)
     if "base_url" in data and data["base_url"]:
         data["base_url"] = _normalize_base_url(data["base_url"])
+    was_default = config.is_default
     for field, value in data.items():
         setattr(config, field, value)
+    if was_default and not config.is_default:
+        # Mirror the delete guard: each kind must keep at least one default model.
+        other_default = await db.scalar(
+            select(ModelConfig.id).where(
+                ModelConfig.kind == config.kind,
+                ModelConfig.id != config.id,
+                ModelConfig.is_default.is_(True),
+            )
+        )
+        if other_default is None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "默认模型不能取消默认，请先将其他模型设为默认"
+            )
     if config.is_default:
         await _clear_default(db, config.kind, keep_id=config.id)
     await db.commit()
@@ -143,6 +157,8 @@ async def delete_config(
     _: User = Depends(require_admin),
 ):
     config = await _get_or_404(db, config_id)
+    if config.is_default:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "默认模型不能删除，请先将其他模型设为默认")
     # Conversations fall back to the default model after deletion.
     await db.execute(
         update(Conversation)

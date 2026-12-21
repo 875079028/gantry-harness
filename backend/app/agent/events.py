@@ -21,6 +21,7 @@ class EventTranslator:
             "output_tokens": 0,
             "total_tokens": 0,
         }
+        self.finish_reason: str | None = None
         self._text_block: dict | None = None
         self._reasoning_block: dict | None = None
         self._tool_blocks: dict[str, dict] = {}
@@ -52,6 +53,20 @@ class EventTranslator:
         return "\n\n".join(
             b["text"] for b in self.blocks if b["type"] == "text" and b.get("text")
         )
+
+    def empty_reply_notice(self) -> str | None:
+        """Friendly hint when a run ends normally without any reply text
+        (typically a provider-side content safety filter returning nothing)."""
+        if self.content_text().strip():
+            return None
+        if self.finish_reason in ("content_filter", "sensitive"):
+            return "回答内容被模型的内容安全审查拦截，未能生成回复。请调整提问方式或换个话题后重试。"
+        if self.finish_reason == "length":
+            return "模型输出达到长度上限，未生成有效内容。请重试或在模型设置中调大输出长度。"
+        return "模型未返回任何内容，可能触发了内容安全过滤或服务临时异常。请稍后重试或换个问法。"
+
+    def add_notice(self, text: str) -> dict:
+        return self._new_block("notice", text=text)
 
     def mark_unfinished(self, status: str = "stopped") -> None:
         for block in self.blocks:
@@ -86,6 +101,9 @@ class EventTranslator:
     def _on_model_stream(self, chunk: Any) -> list[tuple[str, dict]]:
         if chunk is None:
             return []
+        reason = (getattr(chunk, "response_metadata", {}) or {}).get("finish_reason")
+        if reason:
+            self.finish_reason = reason
         out: list[tuple[str, dict]] = []
         pieces: list[tuple[str, str]] = []  # (block_type, text)
 
@@ -133,6 +151,9 @@ class EventTranslator:
         if usage:
             for key in self.usage:
                 self.usage[key] += usage.get(key, 0) or 0
+        reason = (getattr(output, "response_metadata", {}) or {}).get("finish_reason")
+        if reason:
+            self.finish_reason = reason
 
     def _on_tool_start(self, event: dict) -> list[tuple[str, dict]]:
         name = event.get("name", "")

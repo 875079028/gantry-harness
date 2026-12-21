@@ -127,7 +127,8 @@ function ModelConfigTab() {
     form.resetFields();
     form.setFieldsValue({
       kind: 'chat',
-      is_default: configs.length === 0,
+      // 该类型首个模型自动设为默认，保证每种类型至少有一个默认模型。
+      is_default: !configs.some((c) => c.kind === 'chat'),
       provider: 'other',
       input_modalities: ['text', 'image'],
       max_input_tokens: DEFAULT_MAX_INPUT,
@@ -161,6 +162,15 @@ function ModelConfigTab() {
 
   const save = async () => {
     const values = await form.validateFields();
+    // 每种类型（对话 / Embedding）至少保留一个默认模型：关闭「设为默认」前，
+    // 同类型必须已有其他默认模型，否则新建会话将无模型可用。
+    const kindHasDefault = configs.some(
+      (c) => c.kind === values.kind && c.id !== editing?.id && c.is_default,
+    );
+    if (!values.is_default && !kindHasDefault) {
+      message.error('至少需要保留一个默认模型，请勾选「设为默认」或先将其他模型设为默认');
+      return;
+    }
     let params: Record<string, unknown> = {};
     if (values.params_json?.trim()) {
       try {
@@ -332,9 +342,11 @@ function ModelConfigTab() {
                       />
                     </Tooltip>
                     <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(record)} />
-                    <Popconfirm title="删除该模型配置？" onConfirm={() => void remove(record)}>
-                      <Button size="small" danger icon={<DeleteOutlined />} />
-                    </Popconfirm>
+                    {!record.is_default && (
+                      <Popconfirm title="删除该模型配置？" onConfirm={() => void remove(record)}>
+                        <Button size="small" danger icon={<DeleteOutlined />} />
+                      </Popconfirm>
+                    )}
                   </>
                 )}
               </Space>
@@ -362,6 +374,13 @@ function ModelConfigTab() {
                   { value: 'chat', label: '对话模型' },
                   { value: 'embedding', label: 'Embedding 模型' },
                 ]}
+                onChange={(k: 'chat' | 'embedding') =>
+                  // 切换类型时重算默认：新类型尚无默认模型则自动勾选。
+                  form.setFieldValue(
+                    'is_default',
+                    !configs.some((c) => c.kind === k && c.is_default),
+                  )
+                }
               />
             </Form.Item>
             <Form.Item name="name" label="显示名称" rules={[{ required: true, message: '请输入名称' }]} style={{ flex: 1 }}>
@@ -551,7 +570,10 @@ function SecurityTab() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    api<SecuritySettings>('/settings/security').then(setSettings).catch(() => undefined);
+    // 沙箱功能默认开启且暂不开放关闭，加载时强制归一化为开启
+    api<SecuritySettings>('/settings/security')
+      .then((s) => setSettings({ ...s, sandbox_enabled: true }))
+      .catch(() => undefined);
   }, []);
 
   if (!settings) {
@@ -697,7 +719,7 @@ function SecurityTab() {
           </div>
           <Switch
             checked={settings.sandbox_enabled}
-            onChange={(v) => patch({ sandbox_enabled: v })}
+            onChange={() => message.info('该功能暂未开放')}
           />
         </Flex>
         <Flex justify="space-between" align="center" style={{ marginTop: 16 }}>
@@ -709,7 +731,6 @@ function SecurityTab() {
           </div>
           <Switch
             checked={settings.sandbox_network}
-            disabled={!settings.sandbox_enabled}
             onChange={(v) => patch({ sandbox_network: v })}
           />
         </Flex>

@@ -90,10 +90,19 @@ async def change_password(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Update nickname and/or password; changing password requires the old one."""
+    """Update nickname and/or password; changing password requires the old one.
+
+    Admin passwords are DB-managed only: the shared ``admin`` account must keep
+    its documented credentials, so the web UI refuses password changes for the
+    admin role (nickname edits are still allowed).
+    """
     if body.new_password is None and body.nickname is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "没有需要修改的内容")
     if body.new_password is not None:
+        if user.role == Role.ADMIN:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "管理员密码不支持在页面修改，请联系运维通过数据库修改"
+            )
         if not body.old_password or not verify_password(body.old_password, user.password_hash):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "原密码错误")
         user.password_hash = hash_password(body.new_password)
