@@ -42,12 +42,12 @@ test ! -d "$DATA_DIR/skills/demo-skill" && echo "skill dir removed"
 echo "--- MCP create streamable_http:"
 MID=$(curl -s -X POST $BASE/mcp-servers -H "$J" -H "$AUTH" -d '{"name":"demo-mcp","transport":"streamable_http","config_json":{"url":"http://localhost:9999/mcp"}}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
 echo "id=$MID"
-echo "--- MCP stdio missing command (expect 422):"
+echo "--- MCP stdio disabled (expect 422):"
 curl -s -o /dev/null -w '%{http_code}\n' -X POST $BASE/mcp-servers -H "$J" -H "$AUTH" -d '{"name":"bad","transport":"stdio","config_json":{}}'
 echo "--- MCP bad url (expect 422):"
 curl -s -o /dev/null -w '%{http_code}\n' -X POST $BASE/mcp-servers -H "$J" -H "$AUTH" -d '{"name":"bad2","transport":"sse","config_json":{"url":"ftp://x"}}'
 echo "--- MCP duplicate name (expect 409):"
-curl -s -o /dev/null -w '%{http_code}\n' -X POST $BASE/mcp-servers -H "$J" -H "$AUTH" -d '{"name":"demo-mcp","transport":"stdio","config_json":{"command":"echo"}}'
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $BASE/mcp-servers -H "$J" -H "$AUTH" -d '{"name":"demo-mcp","transport":"streamable_http","config_json":{"url":"http://localhost:9999/mcp"}}'
 echo "--- MCP test unreachable (expect ok=false):"
 curl -s -X POST $BASE/mcp-servers/$MID/test -H "$AUTH" | python3 -c 'import sys,json;print("ok:",json.load(sys.stdin)["ok"])'
 echo "--- MCP toggle + delete:"

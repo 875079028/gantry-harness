@@ -149,9 +149,11 @@ export default function ChatPage() {
     loadingMoreMessages,
     loadMoreMessages,
     draftPermissionMode,
+    draftModelConfigId,
     loadModels,
     patchConversation,
     setDraftPermissionMode,
+    setDraftModelConfigId,
     send,
     stop,
     checkBackendRun,
@@ -172,7 +174,7 @@ export default function ChatPage() {
   const busy = runStatus !== 'idle';
   const active = conversations.find((c) => c.id === activeId);
   const defaultModel = models.find((m) => m.is_default);
-  const currentModelId = active?.model_config_id ?? defaultModel?.id;
+  const currentModelId = active?.model_config_id ?? draftModelConfigId ?? defaultModel?.id;
   const currentModel = models.find((m) => m.id === currentModelId);
   // null = legacy config without declared modalities; keep image support.
   const supportsImage = (currentModel?.input_modalities ?? ['text', 'image']).includes('image');
@@ -277,6 +279,11 @@ export default function ChatPage() {
   };
 
   const handleSwitchModel = async (modelId: number) => {
+    // No conversation yet: remember the pick for createConversation.
+    if (!active) {
+      setDraftModelConfigId(modelId);
+      return;
+    }
     try {
       await patchConversation({ model_config_id: modelId });
       message.success('已切换模型，下一轮回答生效');

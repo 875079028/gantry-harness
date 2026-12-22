@@ -282,7 +282,7 @@ class SkillOut(BaseModel):
     updated_at: datetime
 
 
-McpTransport = Literal["stdio", "sse", "streamable_http"]
+McpTransport = Literal["sse", "streamable_http"]
 
 
 class McpServerCreate(BaseModel):

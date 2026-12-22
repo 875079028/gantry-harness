@@ -33,11 +33,10 @@ async def _get_or_404(db: AsyncSession, server_id: int) -> McpServer:
 
 
 def _masked_config(config: dict) -> dict:
-    """env / headers often carry credentials; hide their values from members."""
+    """headers often carry credentials; hide their values from members."""
     out = dict(config)
-    for key in ("env", "headers"):
-        if isinstance(out.get(key), dict):
-            out[key] = {k: "****" for k in out[key]}
+    if isinstance(out.get("headers"), dict):
+        out["headers"] = {k: "****" for k in out["headers"]}
     return out
 
 

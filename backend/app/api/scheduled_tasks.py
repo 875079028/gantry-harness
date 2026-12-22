@@ -12,7 +12,7 @@ from app.core.deps import get_current_user
 from app.db import get_db
 from app.models import Conversation, ScheduledTask, User
 from app.schemas import ScheduledTaskOut, ScheduledTaskUpdate
-from app.services.scheduling import is_valid_cron, next_run
+from app.services.scheduling import is_too_frequent, is_valid_cron, next_run
 
 router = APIRouter(prefix="/scheduled-tasks", tags=["scheduled-tasks"])
 
@@ -61,6 +61,11 @@ async def update_task(
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 "cron 表达式无效，需为 5 段（分 时 日 月 周）",
+            )
+        if is_too_frequent(body.cron):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "调度频率过高，最小间隔 1 小时，秒级/分钟级任务被禁止",
             )
         task.cron = body.cron
         task.schedule_text = ""  # stale description; card falls back to cron

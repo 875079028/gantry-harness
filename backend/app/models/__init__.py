@@ -200,7 +200,7 @@ class McpServer(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(64), unique=True, index=True)
-    transport: Mapped[str] = mapped_column(String(32))  # stdio | sse | streamable_http
+    transport: Mapped[str] = mapped_column(String(32))  # sse | streamable_http
     config_json: Mapped[dict] = mapped_column(JSON, default=dict)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))

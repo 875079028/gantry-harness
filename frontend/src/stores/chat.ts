@@ -32,6 +32,8 @@ interface ChatState {
   loadingMessages: boolean;
   // Mode picked before the first message creates the conversation.
   draftPermissionMode: PermissionMode;
+  // Model picked before the first message creates the conversation.
+  draftModelConfigId: number | null;
 
   loadConversations: () => Promise<void>;
   loadMoreConversations: () => Promise<void>;
@@ -46,6 +48,7 @@ interface ChatState {
     patch: { model_config_id?: number; permission_mode?: PermissionMode },
   ) => Promise<void>;
   setDraftPermissionMode: (mode: PermissionMode) => void;
+  setDraftModelConfigId: (id: number) => void;
   send: (content: string, attachments?: UploadedFile[]) => Promise<void>;
   stop: () => Promise<void>;
   resumeInterrupt: (
@@ -402,6 +405,7 @@ export const useChat = create<ChatState>((set, get) => {
     runStatus: 'idle',
     loadingMessages: false,
     draftPermissionMode: 'ask',
+    draftModelConfigId: null,
 
     loadConversations: async () => {
       if (get().convLoading) return;
@@ -455,11 +459,14 @@ export const useChat = create<ChatState>((set, get) => {
     },
 
     createConversation: async () => {
-      const defaultModel = get().models.find((m) => m.is_default);
+      const { models, draftModelConfigId } = get();
+      // Draft may reference a model deleted meanwhile: fall back to default.
+      const picked =
+        models.find((m) => m.id === draftModelConfigId) ?? models.find((m) => m.is_default);
       const conv = await api<Conversation>('/conversations', {
         method: 'POST',
         body: JSON.stringify({
-          model_config_id: defaultModel?.id ?? null,
+          model_config_id: picked?.id ?? null,
           permission_mode: get().draftPermissionMode,
         }),
       });
@@ -553,6 +560,8 @@ export const useChat = create<ChatState>((set, get) => {
     },
 
     setDraftPermissionMode: (mode) => set({ draftPermissionMode: mode }),
+
+    setDraftModelConfigId: (id) => set({ draftModelConfigId: id }),
 
     send: async (content, attachments = []) => {
       const text = content.trim();

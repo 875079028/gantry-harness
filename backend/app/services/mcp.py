@@ -13,30 +13,18 @@ CONNECT_TIMEOUT = 15
 
 
 def validate_config(transport: str, config: dict[str, Any]) -> None:
+    # stdio 会在宿主进程内 spawn 子进程，绕过沙箱隔离，已整体禁用。
     if transport == "stdio":
-        if not config.get("command"):
-            raise ValueError("stdio 协议必须填写 command")
-        if not isinstance(config.get("args", []), list):
-            raise ValueError("args 必须是字符串数组")
-    elif transport in ("sse", "streamable_http"):
-        url = config.get("url", "")
-        if not url.startswith(("http://", "https://")):
-            raise ValueError("必须填写 http(s) 地址")
-    else:
+        raise ValueError("stdio 协议已禁用，仅支持 sse / streamable_http")
+    if transport not in ("sse", "streamable_http"):
         raise ValueError(f"未知协议：{transport}")
+    url = config.get("url", "")
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("必须填写 http(s) 地址")
 
 
 def build_connection(name: str, transport: str, config: dict[str, Any]) -> dict:
-    if transport == "stdio":
-        conn: dict[str, Any] = {
-            "transport": "stdio",
-            "command": config["command"],
-            "args": config.get("args", []),
-        }
-        if config.get("env"):
-            conn["env"] = config["env"]
-        return conn
-    conn = {"transport": transport, "url": config["url"]}
+    conn: dict[str, Any] = {"transport": transport, "url": config["url"]}
     if config.get("headers"):
         conn["headers"] = config["headers"]
     return conn
@@ -54,6 +42,9 @@ async def load_enabled_tools(servers: list[McpServer]) -> list:
     blocks chat, and slow servers don't stack their connect timeouts."""
 
     async def _load(server: McpServer) -> list:
+        if server.transport == "stdio":  # 存量 stdio 记录不再加载
+            log.warning("MCP server '%s' uses disabled stdio transport, skipped", server.name)
+            return []
         try:
             return await _tools_from_connection(
                 server.name, server.transport, server.config_json

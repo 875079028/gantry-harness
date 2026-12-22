@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 
 from app.db import SessionLocal
 from app.models import ScheduledTask
-from app.services.scheduling import is_valid_cron, next_run
+from app.services.scheduling import is_too_frequent, is_valid_cron, next_run
 
 MAX_TASKS_PER_USER = 20
 
@@ -74,6 +74,8 @@ def make_schedule_tool(user_id: int, conversation_id: int):
                     return "创建失败：create 需要同时提供 name、prompt、cron"
                 if not is_valid_cron(cron):
                     return f"创建失败：cron 表达式 {cron!r} 无效，需为 5 段（分 时 日 月 周）"
+                if is_too_frequent(cron):
+                    return "创建失败：调度频率过高，最小间隔 1 小时，秒级/分钟级任务被禁止"
                 count = await db.scalar(
                     select(func.count())
                     .select_from(ScheduledTask)
@@ -135,6 +137,8 @@ def make_schedule_tool(user_id: int, conversation_id: int):
             if cron is not None and cron != task.cron:
                 if not is_valid_cron(cron):
                     return f"修改失败：cron 表达式 {cron!r} 无效，需为 5 段（分 时 日 月 周）"
+                if is_too_frequent(cron):
+                    return "修改失败：调度频率过高，最小间隔 1 小时，秒级/分钟级任务被禁止"
                 task.cron = cron
                 if schedule_text is None:
                     task.schedule_text = ""  # stale description; card falls back to cron

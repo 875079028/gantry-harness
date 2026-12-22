@@ -30,13 +30,11 @@ import type { McpServer, McpTestResult, McpTransport } from '../api/types';
 import { useAuth } from '../stores/auth';
 
 const TRANSPORT_LABEL: Record<McpTransport, string> = {
-  stdio: 'stdio（本地进程）',
   sse: 'SSE（HTTP）',
   streamable_http: 'Streamable HTTP',
 };
 
 const TRANSPORT_COLOR: Record<McpTransport, string> = {
-  stdio: 'geekblue',
   sse: 'cyan',
   streamable_http: 'purple',
 };
@@ -44,9 +42,6 @@ const TRANSPORT_COLOR: Record<McpTransport, string> = {
 interface McpFormValues {
   name: string;
   transport: McpTransport;
-  command?: string;
-  args?: string;
-  env?: string;
   url?: string;
   headers?: string;
   enabled: boolean;
@@ -71,7 +66,6 @@ export default function McpPage() {
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<number | null>(null);
   const [form] = Form.useForm<McpFormValues>();
-  const transport = Form.useWatch('transport', form);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -99,9 +93,6 @@ export default function McpPage() {
     form.setFieldsValue({
       name: server.name,
       transport: server.transport,
-      command: cfg.command,
-      args: cfg.args?.join('\n'),
-      env: cfg.env && Object.keys(cfg.env).length ? JSON.stringify(cfg.env, null, 2) : undefined,
       url: cfg.url,
       headers:
         cfg.headers && Object.keys(cfg.headers).length
@@ -116,21 +107,10 @@ export default function McpPage() {
     const values = await form.validateFields();
     let config: McpServer['config_json'];
     try {
-      if (values.transport === 'stdio') {
-        config = {
-          command: values.command?.trim(),
-          args: (values.args ?? '')
-            .split('\n')
-            .map((s) => s.trim())
-            .filter(Boolean),
-          env: parseJsonField(values.env, '环境变量'),
-        };
-      } else {
-        config = {
-          url: values.url?.trim(),
-          headers: parseJsonField(values.headers, 'Headers'),
-        };
-      }
+      config = {
+        url: values.url?.trim(),
+        headers: parseJsonField(values.headers, 'Headers'),
+      };
     } catch (err) {
       message.error(err instanceof Error ? err.message : '配置格式错误');
       return;
@@ -210,10 +190,7 @@ export default function McpPage() {
     }
   };
 
-  const summary = (server: McpServer) =>
-    server.transport === 'stdio'
-      ? [server.config_json.command, ...(server.config_json.args ?? [])].join(' ')
-      : server.config_json.url ?? '';
+  const summary = (server: McpServer) => server.config_json.url ?? '';
 
   return (
     <div>
@@ -327,39 +304,19 @@ export default function McpPage() {
               }))}
             />
           </Form.Item>
-          {transport === 'stdio' ? (
-            <>
-              <Form.Item
-                name="command"
-                label="命令"
-                rules={[{ required: true, message: 'stdio 必须填写命令' }]}
-              >
-                <Input placeholder="如：npx / uvx / python" />
-              </Form.Item>
-              <Form.Item name="args" label="参数（每行一个）">
-                <Input.TextArea rows={3} placeholder={'-y\n@modelcontextprotocol/server-filesystem\n/tmp'} />
-              </Form.Item>
-              <Form.Item name="env" label="环境变量（JSON 对象，可选）">
-                <Input.TextArea rows={2} placeholder='{"API_KEY": "..."}' style={{ fontFamily: 'monospace' }} />
-              </Form.Item>
-            </>
-          ) : (
-            <>
-              <Form.Item
-                name="url"
-                label="服务地址"
-                rules={[
-                  { required: true, message: '请填写服务地址' },
-                  { pattern: /^https?:\/\//, message: '须以 http(s):// 开头' },
-                ]}
-              >
-                <Input placeholder="https://example.com/mcp" />
-              </Form.Item>
-              <Form.Item name="headers" label="Headers（JSON 对象，可选）">
-                <Input.TextArea rows={2} placeholder='{"Authorization": "Bearer ..."}' style={{ fontFamily: 'monospace' }} />
-              </Form.Item>
-            </>
-          )}
+          <Form.Item
+            name="url"
+            label="服务地址"
+            rules={[
+              { required: true, message: '请填写服务地址' },
+              { pattern: /^https?:\/\//, message: '须以 http(s):// 开头' },
+            ]}
+          >
+            <Input placeholder="https://example.com/mcp" />
+          </Form.Item>
+          <Form.Item name="headers" label="Headers（JSON 对象，可选）">
+            <Input.TextArea rows={2} placeholder='{"Authorization": "Bearer ..."}' style={{ fontFamily: 'monospace' }} />
+          </Form.Item>
           <Form.Item name="enabled" label="启用" valuePropName="checked">
             <Switch />
           </Form.Item>

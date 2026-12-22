@@ -197,16 +197,13 @@ export interface Skill {
   updated_at: string;
 }
 
-export type McpTransport = 'stdio' | 'sse' | 'streamable_http';
+export type McpTransport = 'sse' | 'streamable_http';
 
 export interface McpServer {
   id: number;
   name: string;
   transport: McpTransport;
   config_json: {
-    command?: string;
-    args?: string[];
-    env?: Record<string, string>;
     url?: string;
     headers?: Record<string, string>;
   };
