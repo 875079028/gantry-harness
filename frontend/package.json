@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "export GOMAXPROCS=${GOMAXPROCS:-1} NODE_OPTIONS=\"${NODE_OPTIONS:---max-old-space-size=2048}\"; nice -n 10 tsc --noEmit && nice -n 10 vite build",
     "preview": "vite preview"
   },
   "dependencies": {

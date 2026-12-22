@@ -109,12 +109,12 @@ function ModelConfigTab() {
   const maxOutput = Form.useWatch('max_output_tokens', form);
   const thinkingSupported = providers.find((p) => p.id === provider)?.thinking_supported ?? false;
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       setConfigs(await api<ModelConfig[]>('/model-configs'));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -212,7 +212,7 @@ function ModelConfigTab() {
       }
       message.success(editing ? '已保存' : '已添加');
       setModalOpen(false);
-      await refresh();
+      await refresh(true);
       await loadModels();
     } catch (err) {
       message.error(err instanceof Error ? err.message : '保存失败');
@@ -246,17 +246,27 @@ function ModelConfigTab() {
   };
 
   const setDefault = async (record: ModelConfig) => {
-    await api(`/model-configs/${record.id}/default`, { method: 'POST' });
-    message.success(`已将 ${record.name} 设为默认${record.kind === 'chat' ? '对话' : ' Embedding'}模型`);
-    await refresh();
-    await loadModels();
+    try {
+      await api(`/model-configs/${record.id}/default`, { method: 'POST' });
+      message.success(`已将 ${record.name} 设为默认${record.kind === 'chat' ? '对话' : ' Embedding'}模型`);
+      // 本地同步默认标记（同类型仅保留一个默认），避免整表刷新闪烁
+      setConfigs((list) =>
+        list.map((c) => ({
+          ...c,
+          is_default: c.id === record.id ? true : c.kind === record.kind ? false : c.is_default,
+        })),
+      );
+      await loadModels();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '设置失败');
+    }
   };
 
   const remove = async (record: ModelConfig) => {
     try {
       await api(`/model-configs/${record.id}`, { method: 'DELETE' });
       message.success('已删除');
-      await refresh();
+      setConfigs((list) => list.filter((c) => c.id !== record.id));
       await loadModels();
     } catch (err) {
       message.error(err instanceof Error ? err.message : '删除失败');

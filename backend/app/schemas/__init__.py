@@ -315,3 +315,20 @@ class McpTestResult(BaseModel):
     ok: bool
     tools: list[str] = Field(default_factory=list)
     detail: str = ""
+
+
+class McpToolInfo(BaseModel):
+    name: str
+    description: str = ""
+    input_schema: dict[str, Any] = Field(default_factory=dict)
+
+
+class McpToolsResult(BaseModel):
+    ok: bool
+    detail: str = ""
+    tools: list[McpToolInfo] = Field(default_factory=list)
+
+
+class McpConnectionTest(BaseModel):
+    transport: McpTransport
+    config_json: dict[str, Any]

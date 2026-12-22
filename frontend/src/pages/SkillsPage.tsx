@@ -32,12 +32,12 @@ export default function SkillsPage() {
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       setSkills(await api<Skill[]>('/skills'));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -52,7 +52,7 @@ export default function SkillsPage() {
       form.append('file', file);
       const skill = await api<Skill>('/skills', { method: 'POST', body: form });
       message.success(`Skill「${skill.name}」安装成功`);
-      await refresh();
+      await refresh(true);
     } catch (err) {
       message.error(err instanceof Error ? err.message : '安装失败');
     } finally {
@@ -61,10 +61,14 @@ export default function SkillsPage() {
   };
 
   const toggle = async (skill: Skill, enabled: boolean) => {
+    // 乐观更新：开关立即生效，失败时回滚，避免全量刷新导致卡片闪烁
+    setSkills((list) => list.map((s) => (s.id === skill.id ? { ...s, enabled } : s)));
     try {
       await api(`/skills/${skill.id}?enabled=${enabled}`, { method: 'PATCH' });
-      await refresh();
     } catch (err) {
+      setSkills((list) =>
+        list.map((s) => (s.id === skill.id ? { ...s, enabled: skill.enabled } : s)),
+      );
       message.error(err instanceof Error ? err.message : '操作失败');
     }
   };
@@ -73,7 +77,7 @@ export default function SkillsPage() {
     try {
       await api(`/skills/${skill.id}`, { method: 'DELETE' });
       message.success('已删除');
-      await refresh();
+      setSkills((list) => list.filter((s) => s.id !== skill.id));
     } catch (err) {
       message.error(err instanceof Error ? err.message : '删除失败');
     }

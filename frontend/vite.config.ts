@@ -4,7 +4,12 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   plugins: [react()],
   build: {
+    // 关闭 sourcemap 与 gzip 体积统计，降低构建期 CPU/内存峰值
+    sourcemap: false,
+    reportCompressedSize: false,
     rollupOptions: {
+      // 限制文件操作并发数（默认 1000），避免小内存机器 IO/内存抖动
+      maxParallelFileOps: 100,
       output: {
         manualChunks: {
           react: ['react', 'react-dom', 'react-router-dom'],

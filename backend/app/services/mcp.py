@@ -5,7 +5,7 @@ import logging
 from typing import Any
 
 from app.models import McpServer
-from app.schemas import McpTestResult
+from app.schemas import McpTestResult, McpToolInfo, McpToolsResult
 
 log = logging.getLogger(__name__)
 
@@ -57,15 +57,45 @@ async def load_enabled_tools(servers: list[McpServer]) -> list:
     return [tool for group in groups for tool in group]
 
 
-async def test_connection(transport: str, config: dict) -> McpTestResult:
+def _tool_info(tool: Any) -> McpToolInfo:
+    """Extract name/description/JSON-schema from a langchain tool, defensively."""
+    schema: dict[str, Any] = {}
+    try:
+        raw = getattr(tool, "args_schema", None)
+        if isinstance(raw, dict):
+            schema = raw
+        elif raw is not None and hasattr(raw, "model_json_schema"):
+            schema = raw.model_json_schema()
+    except Exception:  # noqa: BLE001 - schema is best-effort metadata
+        schema = {}
+    if not schema:
+        schema = {"type": "object", "properties": getattr(tool, "args", {}) or {}}
+    return McpToolInfo(
+        name=tool.name,
+        description=getattr(tool, "description", "") or "",
+        input_schema=schema,
+    )
+
+
+async def fetch_tools(transport: str, config: dict) -> McpToolsResult:
+    """Probe a server and return full tool metadata; doubles as a status check."""
     try:
         validate_config(transport, config)
     except ValueError as exc:
-        return McpTestResult(ok=False, detail=str(exc))
+        return McpToolsResult(ok=False, detail=str(exc))
     try:
-        tools = await _tools_from_connection("test", transport, config)
-        return McpTestResult(
-            ok=True, tools=[t.name for t in tools], detail=f"发现 {len(tools)} 个工具"
+        tools = await _tools_from_connection("probe", transport, config)
+        return McpToolsResult(
+            ok=True,
+            detail=f"发现 {len(tools)} 个工具",
+            tools=[_tool_info(t) for t in tools],
         )
     except Exception as exc:  # noqa: BLE001 - surface any connection error
-        return McpTestResult(ok=False, detail=str(exc)[:400])
+        return McpToolsResult(ok=False, detail=str(exc)[:400])
+
+
+async def test_connection(transport: str, config: dict) -> McpTestResult:
+    result = await fetch_tools(transport, config)
+    return McpTestResult(
+        ok=result.ok, tools=[t.name for t in result.tools], detail=result.detail
+    )

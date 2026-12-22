@@ -488,6 +488,28 @@ body {
   color: #d1d5db;
 }
 
+/* 手机端 Sender：单行 flex 被 prefix 控件挤压，输入框又窄又高。
+   改为两行：输入框独占首行，附件/权限控件与发送按钮居次行。PC 端不受影响。 */
+@media (max-width: 768px) {
+  .chat-input {
+    padding: 8px 12px 12px;
+  }
+
+  .chat-input .ant-sender-content {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .chat-input .ant-sender-input {
+    flex: 1 1 100%;
+    order: -1;
+  }
+
+  .chat-input .ant-sender-actions-list {
+    margin-inline-start: auto;
+  }
+}
+
 .msg-row {
   margin-bottom: 20px;
 }

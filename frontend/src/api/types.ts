@@ -218,6 +218,21 @@ export interface McpTestResult {
   detail: string;
 }
 
+export interface McpToolInfo {
+  name: string;
+  description: string;
+  input_schema: {
+    properties?: Record<string, { type?: string; description?: string }>;
+    required?: string[];
+  };
+}
+
+export interface McpToolsResult {
+  ok: boolean;
+  detail: string;
+  tools: McpToolInfo[];
+}
+
 // ---------- SSE protocol ----------
 
 export type SSEEvent =

@@ -8,12 +8,14 @@ from app.core.deps import get_current_user, require_admin
 from app.db import get_db
 from app.models import McpServer, Role, User
 from app.schemas import (
+    McpConnectionTest,
     McpServerCreate,
     McpServerOut,
     McpServerUpdate,
     McpTestResult,
+    McpToolsResult,
 )
-from app.services.mcp import test_connection, validate_config
+from app.services.mcp import fetch_tools, test_connection, validate_config
 
 router = APIRouter(prefix="/mcp-servers", tags=["mcp"])
 
@@ -53,6 +55,14 @@ async def list_servers(
         item.config_json = _masked_config(server.config_json)
         out.append(item)
     return out
+
+
+@router.post("/test-config", response_model=McpTestResult)
+async def test_config(
+    body: McpConnectionTest, _: User = Depends(require_admin)
+):
+    """Test a not-yet-saved config from the create/edit dialog."""
+    return await test_connection(body.transport, body.config_json)
 
 
 @router.post("", response_model=McpServerOut, status_code=201)
@@ -123,3 +133,15 @@ async def test_server(
 ):
     server = await _get_or_404(db, server_id)
     return await test_connection(server.transport, server.config_json)
+
+
+@router.get("/{server_id}/tools", response_model=McpToolsResult)
+async def server_tools(
+    server_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """Live probe with full tool metadata; also serves as the status check.
+    Tools are injected into every chat, so listing them is open to members."""
+    server = await _get_or_404(db, server_id)
+    return await fetch_tools(server.transport, server.config_json)
