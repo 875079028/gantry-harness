@@ -11,6 +11,7 @@ import {
 } from '@ant-design/icons';
 import { Button, Empty, Popconfirm, Tooltip, Tree, message } from 'antd';
 import type { DataNode } from 'antd/es/tree';
+import copy from 'copy-to-clipboard';
 import { useCallback, useEffect, useState, type Key } from 'react';
 import { api, download } from '../../api/client';
 import { formatBytes } from '../../utils/format';
@@ -48,11 +49,12 @@ function fileIcon(name: string) {
   return <FileOutlined style={{ color: '#9ca3af' }} />;
 }
 
-async function copyText(text: string, label: string) {
-  try {
-    await navigator.clipboard.writeText(text);
+function copyText(text: string, label: string) {
+  // navigator.clipboard is unavailable on plain-HTTP origins (e.g. the frp
+  // tunnel); copy-to-clipboard falls back to execCommand there.
+  if (copy(text)) {
     message.success(`已复制${label}`);
-  } catch {
+  } else {
     message.error('复制失败，请手动选择复制');
   }
 }
@@ -166,7 +168,7 @@ export default function FilePanel() {
             <CopyOutlined
               onClick={(e) => {
                 e.stopPropagation();
-                void copyText(n.title as string, '名称');
+                copyText(n.title as string, '名称');
               }}
             />
           </Tooltip>
@@ -175,7 +177,7 @@ export default function FilePanel() {
               className="path-copy"
               onClick={(e) => {
                 e.stopPropagation();
-                void copyText(n.virtualPath, '路径');
+                copyText(n.virtualPath, '路径');
               }}
             >
               /

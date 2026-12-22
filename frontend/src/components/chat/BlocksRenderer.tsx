@@ -423,7 +423,7 @@ function BlockView({
     case 'reasoning':
       return <ReasoningBlock block={block} live={live} source={source} />;
     case 'text':
-      return <Markdown text={block.text} />;
+      return <Markdown text={block.text} live={live} />;
     case 'notice':
       return <Alert type="warning" showIcon message={block.text} style={{ margin: '6px 0' }} />;
     case 'tool':

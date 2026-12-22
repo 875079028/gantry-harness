@@ -747,6 +747,92 @@ body {
   border-radius: 6px;
 }
 
+/* Long display formulas scroll inside the bubble instead of stretching it. */
+.md-body .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}
+
+.md-mermaid-wrap {
+  position: relative;
+}
+
+/* Hover-revealed toolbar, same interaction as the file panel actions. */
+.md-mermaid-toolbar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #f0f0f2;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #9ca3af;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.md-mermaid-wrap:hover .md-mermaid-toolbar {
+  opacity: 1;
+}
+
+.md-mermaid-toolbar .anticon {
+  cursor: pointer;
+}
+
+.md-mermaid-toolbar .anticon:hover {
+  color: #4f46e5;
+}
+
+.md-mermaid {
+  background: #fff;
+  border: 1px solid #f0f0f2;
+  border-radius: 10px;
+  padding: 12px;
+  margin: 8px 0;
+  overflow-x: auto;
+  text-align: center;
+}
+
+.md-mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Fullscreen preview: fit the diagram to the modal viewport (both axes). */
+.md-mermaid-full {
+  max-height: 76vh;
+  overflow: auto;
+  text-align: center;
+}
+
+.md-mermaid-full svg {
+  width: 100%;
+  max-width: 100% !important;
+  height: auto;
+  max-height: 70vh;
+}
+
+.md-mermaid-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #9ca3af;
+  font-size: 13px;
+  padding: 10px 0;
+}
+
+.md-mermaid-failed-tip {
+  color: #9ca3af;
+  font-size: 12px;
+  margin: 6px 0 4px;
+}
+
 .md-body table {
   border-collapse: collapse;
   margin: 10px 0;
