@@ -114,6 +114,20 @@ def install_skill_zip(filename: str, data: bytes) -> tuple[str, str]:
     return name, description
 
 
+def read_skill_md(name: str) -> tuple[dict, str]:
+    """Read SKILL.md, split into (frontmatter meta, markdown body)."""
+    path = skills_dir() / name / "SKILL.md"
+    if not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "SKILL.md 不存在")
+    text = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        post = frontmatter.loads(text)
+        meta = post.metadata if isinstance(post.metadata, dict) else {}
+        return meta, post.content
+    except yaml.YAMLError:
+        return {}, text
+
+
 def remove_skill_files(name: str) -> None:
     target = skills_dir() / name
     if target.exists():

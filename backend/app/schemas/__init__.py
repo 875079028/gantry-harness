@@ -282,6 +282,11 @@ class SkillOut(BaseModel):
     updated_at: datetime
 
 
+class SkillContentOut(BaseModel):
+    meta: dict
+    content: str
+
+
 McpTransport = Literal["sse", "streamable_http"]
 
 

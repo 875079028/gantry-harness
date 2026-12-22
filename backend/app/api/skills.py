@@ -9,9 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_current_user, require_admin
 from app.db import get_db
 from app.models import Skill, User
-from app.schemas import SkillOut
+from app.schemas import SkillContentOut, SkillOut
 from app.services.skills import (
     install_skill_zip,
+    read_skill_md,
     remove_skill_files,
     sync_enabled_view,
 )
@@ -58,6 +59,19 @@ async def upload_skill(
     await _sync_view(db)
     request.app.state.factory.bump_capabilities()
     return skill
+
+
+@router.get("/{skill_id}/content", response_model=SkillContentOut)
+async def get_skill_content(
+    skill_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    skill = await db.get(Skill, skill_id)
+    if skill is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Skill 不存在")
+    meta, content = await asyncio.to_thread(read_skill_md, skill.name)
+    return SkillContentOut(meta=meta, content=content)
 
 
 @router.patch("/{skill_id}", response_model=SkillOut)

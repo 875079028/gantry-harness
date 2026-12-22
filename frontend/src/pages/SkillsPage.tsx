@@ -1,17 +1,24 @@
 import {
   DeleteOutlined,
   InboxOutlined,
+  ReloadOutlined,
   ThunderboltOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
 import {
+  Alert,
+  Badge,
   Button,
   Card,
   Col,
+  Collapse,
+  Descriptions,
+  Drawer,
   Empty,
   Flex,
   Popconfirm,
   Row,
+  Spin,
   Switch,
   Tag,
   Tooltip,
@@ -22,8 +29,13 @@ import {
 import dayjs from 'dayjs';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client';
-import type { Skill } from '../api/types';
+import type { Skill, SkillContent } from '../api/types';
+import Markdown from '../components/chat/Markdown';
 import { useAuth } from '../stores/auth';
+
+type ContentResult =
+  | { ok: true; data: SkillContent }
+  | { ok: false; detail: string };
 
 export default function SkillsPage() {
   const user = useAuth((s) => s.user);
@@ -31,6 +43,25 @@ export default function SkillsPage() {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
+  // SKILL.md 内容缓存：点开详情才加载，与 MCP 页懒探测一致
+  const [contents, setContents] = useState<Record<number, ContentResult>>({});
+  const [fetching, setFetching] = useState<Record<number, boolean>>({});
+  const [detailId, setDetailId] = useState<number | null>(null);
+
+  const loadContent = useCallback(async (skill: Skill) => {
+    setFetching((m) => ({ ...m, [skill.id]: true }));
+    try {
+      const data = await api<SkillContent>(`/skills/${skill.id}/content`);
+      setContents((m) => ({ ...m, [skill.id]: { ok: true, data } }));
+    } catch (err) {
+      setContents((m) => ({
+        ...m,
+        [skill.id]: { ok: false, detail: err instanceof Error ? err.message : '加载失败' },
+      }));
+    } finally {
+      setFetching((m) => ({ ...m, [skill.id]: false }));
+    }
+  }, []);
 
   const refresh = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -45,6 +76,11 @@ export default function SkillsPage() {
     void refresh();
   }, [refresh]);
 
+  // 从列表派生，启用/删除后抽屉内容自动同步
+  const detail = skills.find((s) => s.id === detailId) ?? null;
+  const detailContent = detail ? contents[detail.id] : undefined;
+  const detailFetching = detail ? fetching[detail.id] : false;
+
   const uploadZip = async (file: File) => {
     setUploading(true);
     try {
@@ -52,6 +88,8 @@ export default function SkillsPage() {
       form.append('file', file);
       const skill = await api<Skill>('/skills', { method: 'POST', body: form });
       message.success(`Skill「${skill.name}」安装成功`);
+      // 同名替换后内容可能已变，丢弃缓存，下次点开详情重新加载
+      setContents({});
       await refresh(true);
     } catch (err) {
       message.error(err instanceof Error ? err.message : '安装失败');
@@ -78,6 +116,11 @@ export default function SkillsPage() {
       await api(`/skills/${skill.id}`, { method: 'DELETE' });
       message.success('已删除');
       setSkills((list) => list.filter((s) => s.id !== skill.id));
+      setContents((m) => {
+        const next = { ...m };
+        delete next[skill.id];
+        return next;
+      });
     } catch (err) {
       message.error(err instanceof Error ? err.message : '删除失败');
     }
@@ -91,7 +134,7 @@ export default function SkillsPage() {
             已安装 Skill
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            上传 zip 安装（须包含 SKILL.md），同名自动替换；启用的 Skill 会注入所有对话
+            上传 zip 安装（须包含 SKILL.md），同名自动替换；启用的 Skill 会注入所有对话。点击卡片查看 SKILL.md
           </Typography.Text>
         </div>
         {isAdmin && (
@@ -126,9 +169,15 @@ export default function SkillsPage() {
           {skills.map((skill) => (
             <Col key={skill.id} xs={24} sm={12} lg={8} xl={6}>
               <Card
+                hoverable
                 loading={loading}
                 style={{ height: '100%' }}
                 styles={{ body: { padding: 16 } }}
+                onClick={() => {
+                  setDetailId(skill.id);
+                  // 懒加载：点开详情才拉取 SKILL.md，结果缓存
+                  if (!contents[skill.id]) void loadContent(skill);
+                }}
               >
                 <Flex align="center" gap={8}>
                   <ThunderboltOutlined style={{ color: '#4f46e5', fontSize: 16 }} />
@@ -156,7 +205,11 @@ export default function SkillsPage() {
                     {dayjs(skill.updated_at).format('MM-DD HH:mm')}
                   </span>
                   {isAdmin && (
-                    <Flex align="center" gap={8}>
+                    <Flex
+                      align="center"
+                      gap={8}
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <Tooltip title={skill.enabled ? '禁用' : '启用'}>
                         <Switch
                           size="small"
@@ -179,6 +232,113 @@ export default function SkillsPage() {
           ))}
         </Row>
       )}
+
+      <Drawer
+        title={
+          detail && (
+            <Flex align="center" gap={8}>
+              <ThunderboltOutlined style={{ color: '#4f46e5' }} />
+              <span style={{ fontFamily: 'monospace' }}>{detail.name}</span>
+              {!detail.enabled && <Tag>已禁用</Tag>}
+            </Flex>
+          )
+        }
+        width={620}
+        open={!!detail}
+        onClose={() => setDetailId(null)}
+        extra={
+          detail && (
+            <Button
+              size="small"
+              icon={<ReloadOutlined />}
+              loading={detailFetching}
+              onClick={() => void loadContent(detail)}
+            >
+              重新加载
+            </Button>
+          )
+        }
+      >
+        {detail && (
+          <>
+            <Descriptions
+              size="small"
+              column={1}
+              bordered
+              items={[
+                {
+                  key: 'description',
+                  label: '描述',
+                  children: detail.description || '（无描述）',
+                },
+                {
+                  key: 'status',
+                  label: '状态',
+                  children: detail.enabled ? (
+                    <Badge status="success" text={<span style={{ fontSize: 12, color: '#6b7280' }}>已启用</span>} />
+                  ) : (
+                    <Badge status="default" text={<span style={{ fontSize: 12, color: '#9ca3af' }}>已禁用</span>} />
+                  ),
+                },
+                {
+                  key: 'updated',
+                  label: '更新时间',
+                  children: dayjs(detail.updated_at).format('YYYY-MM-DD HH:mm'),
+                },
+              ]}
+            />
+
+            <Typography.Title level={5} style={{ marginTop: 20 }}>
+              SKILL.md
+            </Typography.Title>
+
+            {detailFetching && !detailContent ? (
+              <Flex vertical align="center" gap={12} style={{ padding: 32 }}>
+                <Spin />
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  正在加载 SKILL.md…
+                </Typography.Text>
+              </Flex>
+            ) : detailContent && !detailContent.ok ? (
+              <Alert
+                type="error"
+                showIcon
+                message="无法读取 SKILL.md"
+                description={detailContent.detail}
+              />
+            ) : detailContent ? (
+              <>
+                {Object.keys(detailContent.data.meta).length > 0 && (
+                  <Collapse
+                    size="small"
+                    style={{ marginBottom: 16 }}
+                    items={[
+                      {
+                        key: 'meta',
+                        label: 'Frontmatter 元数据',
+                        children: (
+                          <pre
+                            style={{
+                              margin: 0,
+                              fontSize: 12,
+                              fontFamily: 'monospace',
+                              whiteSpace: 'pre-wrap',
+                              wordBreak: 'break-all',
+                            }}
+                          >
+                            {JSON.stringify(detailContent.data.meta, null, 2)}
+                          </pre>
+                        ),
+                      },
+                    ]}
+                  />
+                )}
+                <Markdown text={detailContent.data.content} />
+              </>
+            ) : null}
+          </>
+        )}
+      </Drawer>
     </div>
   );
 }

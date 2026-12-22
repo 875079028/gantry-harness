@@ -197,6 +197,11 @@ export interface Skill {
   updated_at: string;
 }
 
+export interface SkillContent {
+  meta: Record<string, unknown>;
+  content: string;
+}
+
 export type McpTransport = 'sse' | 'streamable_http';
 
 export interface McpServer {
