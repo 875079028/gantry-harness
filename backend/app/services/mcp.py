@@ -37,9 +37,10 @@ async def _tools_from_connection(name: str, transport: str, config: dict) -> lis
     return await asyncio.wait_for(client.get_tools(), timeout=CONNECT_TIMEOUT)
 
 
-async def load_enabled_tools(servers: list[McpServer]) -> list:
-    """Load tools from enabled servers concurrently; a broken server never
-    blocks chat, and slow servers don't stack their connect timeouts."""
+async def load_enabled_tool_groups(servers: list[McpServer]) -> dict[str, list]:
+    """Load tools from enabled servers concurrently, grouped by server name;
+    a broken server never blocks chat, and slow servers don't stack their
+    connect timeouts. Empty groups (unavailable servers) are omitted."""
 
     async def _load(server: McpServer) -> list:
         if server.transport == "stdio":  # 存量 stdio 记录不再加载
@@ -54,7 +55,12 @@ async def load_enabled_tools(servers: list[McpServer]) -> list:
             return []
 
     groups = await asyncio.gather(*(_load(s) for s in servers))
-    return [tool for group in groups for tool in group]
+    return {s.name: g for s, g in zip(servers, groups) if g}
+
+
+async def load_enabled_tools(servers: list[McpServer]) -> list:
+    groups = await load_enabled_tool_groups(servers)
+    return [tool for group in groups.values() for tool in group]
 
 
 def _tool_info(tool: Any) -> McpToolInfo:

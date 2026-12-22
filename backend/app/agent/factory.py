@@ -36,7 +36,7 @@ from app.agent.tools import ask_user, make_schedule_tool
 from app.core.config import settings
 from app.core.crypto import decrypt_secret
 from app.models import McpServer, ModelConfig, PermissionMode
-from app.services.mcp import load_enabled_tools
+from app.services.mcp import load_enabled_tool_groups
 from app.services.model_providers import merge_model_kwargs, thinking_kwargs
 from app.services.skills import enabled_view_dir
 
@@ -78,9 +78,27 @@ _SHELL_SANDBOX = """- execute 工具在隔离的 Docker 容器内执行命令（
 _RUNTIME_NOTE = "系统提示词末尾会自动附加「当前运行环境」信息（操作系统、当前时间），涉及时间的判断以其中的当前时间为准。"
 
 
-def _system_prompt(sandboxed: bool) -> str:
+def _mcp_prompt_section(groups: dict[str, list]) -> str:
+    """Tell the model which tools come from which MCP server.
+
+    langchain-mcp-adapters injects MCP tools under their bare names (no
+    mcp__ prefix), so without this section the model tends to misidentify
+    them as platform built-ins when asked about tool provenance.
+    """
+    if not groups:
+        return ""
+    lines = [
+        "\n\n已挂载的外部 MCP 服务及其工具（MCP 工具以扁平命名直接注入工具列表，"
+        "没有 mcp__ 前缀，不要误判为平台内置工具）："
+    ]
+    for name, tools in groups.items():
+        lines.append(f"- {name} 服务：{'、'.join(t.name for t in tools)}")
+    return "\n".join(lines)
+
+
+def _system_prompt(sandboxed: bool, mcp_section: str = "") -> str:
     shell = _SHELL_SANDBOX if sandboxed else _SHELL_LOCAL
-    return f"{SYSTEM_PROMPT_RULES}\n{shell}\n\n{_RUNTIME_NOTE}"
+    return f"{SYSTEM_PROMPT_RULES}\n{shell}\n\n{_RUNTIME_NOTE}{mcp_section}"
 
 
 def _os_description() -> str:
@@ -309,16 +327,17 @@ class AgentFactory:
                 ),
             },
         )
+        mcp_groups = await load_enabled_tool_groups(mcp_servers)
         tools = [
             ask_user,
             make_schedule_tool(user_id, conversation_id),
-            *await load_enabled_tools(mcp_servers),
+            *(tool for group in mcp_groups.values() for tool in group),
         ]
         permissions, interrupt_on = _approval_config(permission_mode, security)
         return create_deep_agent(
             model=model,
             tools=tools,
-            system_prompt=_system_prompt(sandboxed),
+            system_prompt=_system_prompt(sandboxed, _mcp_prompt_section(mcp_groups)),
             # write_todos is opt-in since deepagents 0.7; the frontend plan
             # blocks and EventTranslator depend on it being present.
             middleware=[
