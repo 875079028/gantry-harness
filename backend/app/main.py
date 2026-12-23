@@ -1,6 +1,7 @@
 """FastAPI application entrypoint."""
 
 import asyncio
+import copy
 import logging
 from contextlib import AsyncExitStack, asynccontextmanager
 
@@ -45,8 +46,28 @@ def _run_migrations() -> None:
     command.upgrade(cfg, "head")
 
 
+def _has_unsettled_blocks(blocks: list) -> bool:
+    """True when any block still looks mid-run (tool card spinning, todo
+    in progress, or an interrupt waiting for a user who will never come)."""
+    for block in blocks:
+        if block.get("type") in ("tool", "subagent") and block.get("status") == "running":
+            return True
+        if block.get("type") == "plan" and any(
+            todo.get("status") == "in_progress" for todo in block.get("todos") or []
+        ):
+            return True
+        if block.get("type") == "interrupt" and not block.get("resolved"):
+            return True
+    return False
+
+
 async def _mark_stale_runs() -> None:
-    """In-process tasks do not survive restarts; close their DB records."""
+    """In-process tasks do not survive restarts; close their DB records.
+
+    Terminal messages are swept too: earlier restarts left their blocks
+    marked running (see the deepcopy note below), so this also repairs that
+    persisted inconsistency.
+    """
     now = utcnow()
     async with SessionLocal() as db:
         await db.execute(
@@ -55,14 +76,29 @@ async def _mark_stale_runs() -> None:
             .values(status=RunStatus.ERROR, error="服务重启，运行中断", ended_at=now)
         )
         stale_msgs = (
-            await db.scalars(select(Message).where(Message.status == MessageStatus.RUNNING))
+            await db.scalars(
+                select(Message).where(
+                    Message.status.in_(
+                        [MessageStatus.RUNNING, MessageStatus.ERROR, MessageStatus.STOPPED]
+                    )
+                )
+            )
         ).all()
         for msg in stale_msgs:
-            translator = EventTranslator(msg.blocks_json or [])
+            blocks = msg.blocks_json or []
+            is_running = msg.status == MessageStatus.RUNNING
+            if not is_running and not _has_unsettled_blocks(blocks):
+                continue
+            # deepcopy: EventTranslator mutates block dicts in place. Sharing
+            # them with the loaded JSON value makes SQLAlchemy's change
+            # detection compare the mutated old value against itself, see no
+            # diff, and silently skip persisting blocks_json.
+            translator = EventTranslator(copy.deepcopy(blocks))
             translator.mark_unfinished("stopped", expire_interrupts=True)
             msg.blocks_json = translator.blocks
-            msg.status = MessageStatus.ERROR
-            msg.error = "服务重启，回答已中断"
+            if is_running:
+                msg.status = MessageStatus.ERROR
+                msg.error = "服务重启，回答已中断"
         await db.commit()
 
 

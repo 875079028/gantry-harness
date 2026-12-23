@@ -5,12 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "export GOMAXPROCS=${GOMAXPROCS:-1} NODE_OPTIONS=\"${NODE_OPTIONS:---max-old-space-size=2048}\"; nice -n 10 tsc --noEmit && nice -n 10 vite build",
+    "build": "export GOMAXPROCS=${GOMAXPROCS:-1} UV_THREADPOOL_SIZE=${UV_THREADPOOL_SIZE:-2} NODE_OPTIONS=\"${NODE_OPTIONS:---max-old-space-size=1536}\"; nice -n 15 tsc --noEmit && nice -n 15 vite build",
     "preview": "vite preview"
   },
   "dependencies": {
     "@ant-design/icons": "^5.5.2",
-    "@ant-design/x": "^1.6.1",
+    "@ant-design/x": "^2.10.0",
     "@microsoft/fetch-event-source": "^2.0.1",
     "antd": "^5.22.5",
     "copy-to-clipboard": "^3.3.3",

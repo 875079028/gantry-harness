@@ -86,6 +86,23 @@ function settleRunningBlocks(blocks: Block[], status: 'stopped' | 'error'): Bloc
   });
 }
 
+/** Terminal messages reloaded from the backend may still carry running
+ *  blocks or pending interrupts when their run died without terminal events
+ *  (e.g. backend restart): settle them against the message's own status. */
+function settleLoadedMessage(m: Message): Message {
+  if (m.status !== 'error' && m.status !== 'stopped') return m;
+  const blocks = m.blocks_json;
+  if (!blocks) return m;
+  return {
+    ...m,
+    blocks_json: settleRunningBlocks(blocks, m.status).map((b) =>
+      b.type === 'interrupt' && !b.resolved
+        ? ({ ...b, resolved: true, decision: 'expired' } as Block)
+        : b,
+    ),
+  };
+}
+
 /** Apply one SSE event to the last assistant message of the active conversation. */
 function applyEvent(
   set: (fn: (s: ChatState) => Partial<ChatState>) => void,
@@ -288,7 +305,9 @@ export const useChat = create<ChatState>((set, get) => {
         `/conversations/${convId}/messages?limit=${limit}`,
       );
       if (get().activeId !== convId) return;
-      set({ messages, runStatus: 'idle', msgHasMore: messages.length === limit });
+      // Reloaded history settles any block the dead run left spinning.
+      const settled = messages.map(settleLoadedMessage);
+      set({ messages: settled, runStatus: 'idle', msgHasMore: messages.length === limit });
     } catch {
       set({ runStatus: 'idle' });
     }
@@ -360,7 +379,7 @@ export const useChat = create<ChatState>((set, get) => {
       ]);
       if (get().activeId !== id) return;
       set({
-        messages,
+        messages: messages.map(settleLoadedMessage),
         loadingMessages: false,
         msgHasMore: messages.length === MSG_PAGE_SIZE,
       });
@@ -471,6 +490,9 @@ export const useChat = create<ChatState>((set, get) => {
         }),
       });
       set((s) => ({ conversations: [conv, ...s.conversations] }));
+      // The draft permission mode was consumed by this conversation; reset it
+      // so the next new chat does not silently inherit "allow all".
+      set({ draftPermissionMode: 'ask' });
       await get().selectConversation(conv.id);
       return conv.id;
     },
@@ -508,7 +530,10 @@ export const useChat = create<ChatState>((set, get) => {
         set((s) => {
           const seen = new Set(s.messages.map((m) => m.id));
           return {
-            messages: [...older.filter((m) => !seen.has(m.id)), ...s.messages],
+            messages: [
+              ...older.filter((m) => !seen.has(m.id)).map(settleLoadedMessage),
+              ...s.messages,
+            ],
             msgHasMore: older.length === MSG_PAGE_SIZE,
           };
         });
@@ -646,7 +671,15 @@ export const useChat = create<ChatState>((set, get) => {
 
     newChat: () => {
       closeCurrentStream();
-      set({ activeId: null, messages: [], msgHasMore: false, runStatus: 'idle' });
+      // A fresh chat must follow the global security policy again, not a
+      // permission mode picked for some earlier new-chat draft.
+      set({
+        activeId: null,
+        messages: [],
+        msgHasMore: false,
+        runStatus: 'idle',
+        draftPermissionMode: 'ask',
+      });
     },
   };
 });

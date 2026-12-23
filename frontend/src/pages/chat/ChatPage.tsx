@@ -15,13 +15,10 @@ import {
   Prompts,
   Sender,
   Welcome,
-  type PromptProps,
+  type BubbleItemType,
+  type PromptsItemType,
 } from '@ant-design/x';
-import type {
-  BubbleDataType,
-  BubbleListRef,
-  RolesType,
-} from '@ant-design/x/es/bubble/BubbleList';
+import type { BubbleListRef, RoleType } from '@ant-design/x/es/bubble/interface';
 import type { SenderRef } from '@ant-design/x/es/sender';
 import { Alert, Avatar, Button, Drawer, Flex, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -41,7 +38,7 @@ const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 const NARROW_QUERY = '(max-width: 1100px)';
 
 // 空会话欢迎页的快捷提示，点击即填入输入框。
-const PROMPTS: PromptProps[] = [
+const PROMPTS: PromptsItemType[] = [
   {
     key: 'code',
     icon: <CodeOutlined />,
@@ -148,22 +145,31 @@ const AssistantBubble = memo(function AssistantBubble({ msg }: { msg: Message })
 
 // 模块级常量：引用稳定，Bubble.List 的逐项 memo 才能跳过未变化的消息。
 // autoScroll 关闭（内置贴底容差仅 1px 且首屏不落底），滚动由本页逻辑控制。
-const BUBBLE_ROLES: RolesType = {
+const BUBBLE_ROLES: RoleType = {
   user: {
     placement: 'end',
     variant: 'filled',
     shape: 'round',
     classNames: { content: 'msg-user-bubble' },
-    messageRender: (msg: Message) => <UserBubble msg={msg} />,
+    contentRender: (msg: Message) => <UserBubble msg={msg} />,
   },
   assistant: {
     placement: 'start',
     variant: 'borderless',
-    avatar: { src: logo, shape: 'square', size: 32 },
+    avatar: <Avatar src={logo} shape="square" size={32} />,
     classNames: { content: 'msg-body' },
-    messageRender: (msg: Message) => <AssistantBubble msg={msg} />,
+    contentRender: (msg: Message) => <AssistantBubble msg={msg} />,
   },
 };
+
+/** 2.x Bubble.List 的滚动宿主是内层 scroll-box。scrollBoxNativeElement 依赖
+ *  组件内部 state（ref 回调里 setState），挂载首帧的 layoutEffect 中还是
+ *  undefined；首帧回退到从当帧就绪的外层 DOM 查询，保证首屏贴底与自动补页不落空。 */
+function scrollBoxOf(list: BubbleListRef | null): HTMLElement | null {
+  const inner = list?.scrollBoxNativeElement;
+  if (inner) return inner;
+  return list?.nativeElement.querySelector<HTMLElement>('.ant-bubble-list-scroll-box') ?? null;
+}
 
 export default function ChatPage() {
   const {
@@ -214,7 +220,7 @@ export default function ChatPage() {
 
   // content 直接引用 store 的 Message 对象：未变化的消息浅比较相等，
   // Bubble.List 的逐项 memo 才不会在流式 delta 时重渲染整列。
-  const items = useMemo<BubbleDataType[]>(
+  const items = useMemo<BubbleItemType[]>(
     () => messages.map((m) => ({ key: m.id, role: m.role, content: m })),
     [messages],
   );
@@ -244,7 +250,7 @@ export default function ChatPage() {
   );
 
   useLayoutEffect(() => {
-    const el = listRef.current?.nativeElement;
+    const el = scrollBoxOf(listRef.current);
     if (!el) return;
     if (prependAnchorRef.current !== null) {
       el.scrollTop = el.scrollHeight - prependAnchorRef.current;
@@ -271,12 +277,12 @@ export default function ChatPage() {
 
   // 输入区附件增减会改变其高度，贴底状态下保持最新消息可见。
   useLayoutEffect(() => {
-    const el = listRef.current?.nativeElement;
+    const el = scrollBoxOf(listRef.current);
     if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [attachments.length, uploadingCount]);
 
   const onMessagesScroll = () => {
-    const el = listRef.current?.nativeElement;
+    const el = scrollBoxOf(listRef.current);
     if (!el) return;
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
     if (
@@ -437,7 +443,7 @@ export default function ChatPage() {
               className="chat-messages"
               autoScroll={false}
               items={items}
-              roles={BUBBLE_ROLES}
+              role={BUBBLE_ROLES}
               onScroll={onMessagesScroll}
             />
           </div>
@@ -487,7 +493,10 @@ export default function ChatPage() {
                 message.error(err instanceof Error ? err.message : '停止失败'),
               )
             }
-            onPasteFile={(file) => void uploadFile(file)}
+            onPasteFile={(files) => {
+              // 一次粘贴可能带多个文件，逐个走同一上传链路。
+              Array.from(files).forEach((file) => void uploadFile(file));
+            }}
             placeholder={
               runStatus === 'waiting_user'
                 ? '请先在上方回复助手的问题 / 审批'

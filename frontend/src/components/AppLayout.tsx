@@ -28,7 +28,7 @@ import {
   Tooltip,
   message,
 } from 'antd';
-import { Conversations, type Conversation } from '@ant-design/x';
+import { Conversations, type ConversationItemType } from '@ant-design/x';
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
@@ -169,14 +169,14 @@ export default function AppLayout() {
     void selectConversation(id);
   };
 
-  const convItems = useMemo<Conversation[]>(
+  const convItems = useMemo<ConversationItemType[]>(
     () => conversations.map((c) => ({ key: String(c.id), label: c.title })),
     [conversations],
   );
 
   // 会话行「…」菜单：删除前弹窗二次确认。
   const convMenu = useCallback(
-    (conv: Conversation) => ({
+    (conv: ConversationItemType) => ({
       items: [
         {
           key: 'delete',

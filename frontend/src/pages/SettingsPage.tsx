@@ -290,10 +290,13 @@ function ModelConfigTab() {
         loading={loading}
         dataSource={configs}
         pagination={false}
+        // 窗口变窄时横向滚动，避免列被挤压导致文字竖排
+        scroll={{ x: 'max-content' }}
         columns={[
           {
             title: '名称',
             dataIndex: 'name',
+            width: 200,
             render: (name: string, record) => (
               <Space>
                 <span style={{ fontWeight: 500 }}>{name}</span>
@@ -308,8 +311,14 @@ function ModelConfigTab() {
             render: (kind: string) =>
               kind === 'chat' ? <Tag color="blue">对话</Tag> : <Tag color="cyan">Embedding</Tag>,
           },
-          { title: '模型', dataIndex: 'model_name', render: (v: string) => <code>{v}</code> },
-          { title: 'Base URL', dataIndex: 'base_url', ellipsis: true },
+          {
+            title: '模型',
+            dataIndex: 'model_name',
+            width: 180,
+            ellipsis: true,
+            render: (v: string) => <code>{v}</code>,
+          },
+          { title: 'Base URL', dataIndex: 'base_url', width: 260, ellipsis: true },
           { title: 'API Key', dataIndex: 'api_key_masked', width: 120 },
           {
             title: '上下文',

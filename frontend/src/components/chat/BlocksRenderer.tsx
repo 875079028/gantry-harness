@@ -1,35 +1,17 @@
 import {
-  BulbOutlined,
   CheckCircleFilled,
   ClockCircleOutlined,
-  CloseCircleFilled,
   LoadingOutlined,
-  MinusCircleFilled,
-  OrderedListOutlined,
   QuestionCircleOutlined,
-  RobotOutlined,
   SafetyOutlined,
-  ToolOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Collapse, Flex, Input, Modal, Spin, Tag, message } from 'antd';
-import { memo, useEffect, useRef, useState } from 'react';
+import { Think, ThoughtChain, type ThoughtChainItemType } from '@ant-design/x';
+import { Alert, Button, Flex, Input, Modal, Spin, Tag, message } from 'antd';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '../../api/client';
 import type { Block, BlockStatus } from '../../api/types';
 import { useChat } from '../../stores/chat';
 import Markdown from './Markdown';
-
-function StatusIcon({ status }: { status: BlockStatus }) {
-  switch (status) {
-    case 'running':
-      return <LoadingOutlined style={{ color: '#4f46e5' }} spin />;
-    case 'ok':
-      return <CheckCircleFilled style={{ color: '#10b981' }} />;
-    case 'error':
-      return <CloseCircleFilled style={{ color: '#ef4444' }} />;
-    case 'stopped':
-      return <MinusCircleFilled style={{ color: '#9ca3af' }} />;
-  }
-}
 
 /** Where a block lives, for lazily fetching its full (unslimmed) content. */
 interface BlockSource {
@@ -40,6 +22,14 @@ interface BlockSource {
 function fullBlockUrl(blockId: string, { conversationId, messageId }: BlockSource) {
   return `/conversations/${conversationId}/messages/${messageId}/blocks/${blockId}`;
 }
+
+/** Block 执行状态 → ThoughtChain 节点状态。 */
+const CHAIN_STATUS: Record<BlockStatus, NonNullable<ThoughtChainItemType['status']>> = {
+  running: 'loading',
+  ok: 'success',
+  error: 'error',
+  stopped: 'abort',
+};
 
 const ReasoningBlock = memo(function ReasoningBlock({
   block,
@@ -75,34 +65,23 @@ const ReasoningBlock = memo(function ReasoningBlock({
   };
 
   return (
-    <Collapse
-      ghost
-      size="small"
+    <Think
       className="block-reasoning"
-      defaultActiveKey={live ? ['reasoning'] : []}
-      onChange={(keys) => {
-        if ((Array.isArray(keys) ? keys : [keys]).includes('reasoning')) loadFull();
+      loading={live}
+      defaultExpanded={live}
+      onExpand={(expanded) => {
+        if (expanded) loadFull();
       }}
-      items={[
-        {
-          key: 'reasoning',
-          label: (
-            <span className="block-reasoning-label">
-              <BulbOutlined /> 深度思考{live ? '中…' : ''}
-            </span>
-          ),
-          children: (
-            <div className="block-reasoning-text" ref={textRef}>
-              {text || '…'}
-            </div>
-          ),
-        },
-      ]}
-    />
+      title={live ? '深度思考中…' : '已深度思考'}
+    >
+      <div className="block-reasoning-text" ref={textRef}>
+        {text || '…'}
+      </div>
+    </Think>
   );
 });
 
-/** Mounted only when the card expands: stringify args lazily and fetch the
+/** Mounted only when the node expands: stringify args lazily and fetch the
  * full block when the history payload dropped oversized arguments. */
 function ToolDetail({
   block,
@@ -151,40 +130,8 @@ function ToolDetail({
   );
 }
 
-const ToolBlock = memo(function ToolBlock({
-  block,
-  source,
-}: {
-  block: Extract<Block, { type: 'tool' }>;
-  source: BlockSource;
-}) {
-  return (
-    <Collapse
-      ghost
-      size="small"
-      className="block-tool"
-      items={[
-        {
-          key: 'tool',
-          label: (
-            <Flex align="center" gap={8}>
-              <StatusIcon status={block.status} />
-              <ToolOutlined style={{ color: '#9ca3af' }} />
-              <span className="block-tool-name">{block.name}</span>
-              {block.kind !== 'tool' && <Tag>{block.kind}</Tag>}
-              <span className="block-tool-duration">
-                {block.status === 'running' ? '执行中…' : `${block.duration_ms ?? 0} ms`}
-              </span>
-            </Flex>
-          ),
-          children: <ToolDetail block={block} source={source} />,
-        },
-      ]}
-    />
-  );
-});
-
-const PlanBlock = memo(function PlanBlock({
+/** 任务规划清单：作为 ThoughtChain 节点内容常显，图标反映各 todo 进度。 */
+const PlanList = memo(function PlanList({
   block,
   live,
 }: {
@@ -192,10 +139,7 @@ const PlanBlock = memo(function PlanBlock({
   live: boolean;
 }) {
   return (
-    <div className="block-plan">
-      <div className="block-plan-title">
-        <OrderedListOutlined /> 任务规划
-      </div>
+    <div className="block-plan-list">
       {block.todos.map((todo, i) => (
         <div
           key={i}
@@ -408,54 +352,63 @@ const InterruptCard = memo(function InterruptCard({
   );
 });
 
-function BlockView({
-  block,
-  allBlocks,
-  live,
-  source,
-}: {
-  block: Block;
-  allBlocks: Block[];
-  live: boolean;
-  source: BlockSource;
-}) {
+/** 进入 ThoughtChain 的块类型。 */
+type ChainBlock = Extract<Block, { type: 'tool' | 'plan' | 'subagent' }>;
+
+/** tool/plan/subagent → ThoughtChain 节点；状态图标由执行状态驱动。 */
+function chainItem(
+  block: ChainBlock,
+  allBlocks: Block[],
+  live: boolean,
+  source: BlockSource,
+): ThoughtChainItemType {
   switch (block.type) {
-    case 'reasoning':
-      return <ReasoningBlock block={block} live={live} source={source} />;
-    case 'text':
-      return <Markdown text={block.text} live={live} />;
-    case 'notice':
-      return <Alert type="warning" showIcon message={block.text} style={{ margin: '6px 0' }} />;
     case 'tool':
-      return <ToolBlock block={block} source={source} />;
-    case 'plan':
-      return <PlanBlock block={block} live={live} />;
-    case 'interrupt':
-      return <InterruptCard block={block} />;
+      return {
+        key: block.id,
+        title: (
+          <Flex align="center" gap={8}>
+            <span className="block-tool-name">{block.name}</span>
+            {block.kind !== 'tool' && <Tag>{block.kind}</Tag>}
+          </Flex>
+        ),
+        description: block.status === 'running' ? '执行中…' : `${block.duration_ms ?? 0} ms`,
+        status: CHAIN_STATUS[block.status],
+        collapsible: true,
+        content: <ToolDetail block={block} source={source} />,
+      };
+    case 'plan': {
+      const todos = block.todos;
+      return {
+        key: block.id,
+        title: '任务规划',
+        status: todos.some((t) => t.status === 'in_progress')
+          ? 'loading'
+          : todos.length > 0 && todos.every((t) => t.status === 'completed')
+            ? 'success'
+            : undefined,
+        content: <PlanList block={block} live={live} />,
+      };
+    }
     case 'subagent': {
       const children = allBlocks.filter((b) => b.parent_block_id === block.id);
-      return (
-        <div className="block-subagent">
-          <div className="block-subagent-title">
-            <StatusIcon status={block.status} />
-            <RobotOutlined /> 子智能体 · {block.name}
-          </div>
-          {block.description && <div className="block-subagent-desc">{block.description}</div>}
-          {children.length > 0 && (
-            <div className="block-children">
-              {children.map((child) => (
-                <BlockView
-                  key={child.id}
-                  block={child}
-                  allBlocks={allBlocks}
-                  live={live}
-                  source={source}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      );
+      return {
+        key: block.id,
+        title: `子智能体 · ${block.name}`,
+        description: block.description,
+        status: CHAIN_STATUS[block.status],
+        collapsible: true,
+        // 子块递归渲染：嵌套的块链展示子智能体的执行过程。
+        // 子智能体一旦结束（ok/error/stopped），其内部所有块都不再流式，
+        // 否则内部的思考/计划图标会在卡片收尾后继续转圈。
+        content: (
+          <BlocksRenderer
+            blocks={children}
+            live={live && block.status === 'running'}
+            source={source}
+          />
+        ),
+      };
     }
   }
 }
@@ -469,12 +422,66 @@ export default function BlocksRenderer({
   live: boolean;
   source: BlockSource;
 }) {
+  const nodes: ReactNode[] = [];
+  // 顶层块 = 无 parent 的块；子智能体的子块由对应节点递归渲染。
   const topLevel = blocks.filter((b) => !b.parent_block_id);
-  return (
-    <>
-      {topLevel.map((block) => (
-        <BlockView key={block.id} block={block} allBlocks={blocks} live={live} source={source} />
-      ))}
-    </>
-  );
+  // 后端没有独立的 reasoning_end 事件：一旦创建了任何后续块（工具/文本/
+  // 子智能体…），前面的思考段必然已被关闭。因此只有位于序列末尾的块才
+  // 可能仍在流式，已翻篇的思考/文本块不再跟随消息级的 live 转圈。
+  const lastBlockId = topLevel[topLevel.length - 1]?.id;
+  // 连续的 tool/plan/subagent 合并为一条 ThoughtChain，块顺序保持不变。
+  let chain: ChainBlock[] = [];
+  const flushChain = () => {
+    if (chain.length === 0) return;
+    nodes.push(
+      <ThoughtChain
+        key={`chain-${chain[0].id}`}
+        className="block-chain"
+        items={chain.map((b) => chainItem(b, blocks, live, source))}
+      />,
+    );
+    chain = [];
+  };
+
+  for (const block of topLevel) {
+    const blockLive = live && block.id === lastBlockId;
+    switch (block.type) {
+      case 'tool':
+      case 'plan':
+      case 'subagent':
+        chain.push(block);
+        break;
+      case 'reasoning':
+        flushChain();
+        nodes.push(
+          <ReasoningBlock key={block.id} block={block} live={blockLive} source={source} />,
+        );
+        break;
+      case 'text':
+        flushChain();
+        nodes.push(<Markdown key={block.id} text={block.text} live={blockLive} />);
+        break;
+      case 'notice':
+        flushChain();
+        nodes.push(
+          <Alert
+            key={block.id}
+            type="warning"
+            showIcon
+            message={block.text}
+            style={{ margin: '6px 0' }}
+          />,
+        );
+        break;
+      case 'interrupt':
+        flushChain();
+        nodes.push(<InterruptCard key={block.id} block={block} />);
+        break;
+      default:
+        // attachments 只出现在用户消息里，助手气泡不渲染。
+        break;
+    }
+  }
+  flushChain();
+  return <>{nodes}</>;
 }
