@@ -1,9 +1,9 @@
 <div align="center">
   <img src="frontend/logo.png" alt="Gantry" width="120" />
   <h1>Gantry Harness</h1>
+  <h2>最小最精简功能完善轻量级Harness平台</h2>
 </div>
 
-### 最小最精简非AI开发的轻量级Harness平台：
 -   :two_men_holding_hands: 多用户隔离的流式对话（思考/工具调用/规划/人工审批全状态展示）
 -  :fireworks: 多模态文件上传（图片直接视觉理解、文档自动提取注入）
 -  :date: 跨会话长期记忆
