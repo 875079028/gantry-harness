@@ -1,4 +1,5 @@
 import {
+  BulbOutlined,
   CheckCircleFilled,
   ClockCircleOutlined,
   LoadingOutlined,
@@ -31,7 +32,8 @@ const CHAIN_STATUS: Record<BlockStatus, NonNullable<ThoughtChainItemType['status
   stopped: 'abort',
 };
 
-const ReasoningBlock = memo(function ReasoningBlock({
+/** 思考节点内容：挂载（展开）时才补齐被截断的思考文本。 */
+function ReasoningContent({
   block,
   live,
   source,
@@ -41,9 +43,8 @@ const ReasoningBlock = memo(function ReasoningBlock({
   source: BlockSource;
 }) {
   const textRef = useRef<HTMLDivElement>(null);
-  // History payloads cap reasoning text; expand fetches the full block once.
+  // History payloads cap reasoning text; mounting fetches the full block once.
   const [fullText, setFullText] = useState<string | null>(null);
-  const fetchingRef = useRef(false);
   const text = fullText ?? block.text;
   // 流式期间滚动条始终贴底，展示最新思考内容。
   useEffect(() => {
@@ -51,35 +52,27 @@ const ReasoningBlock = memo(function ReasoningBlock({
     if (el && live) el.scrollTop = el.scrollHeight;
   }, [text, live]);
 
-  const loadFull = () => {
-    if (!block.text_truncated || fullText !== null || fetchingRef.current) return;
-    fetchingRef.current = true;
+  useEffect(() => {
+    if (!block.text_truncated) return;
+    let cancelled = false;
     api<Block>(fullBlockUrl(block.id, source))
       .then((b) => {
-        if (b.type === 'reasoning') setFullText(b.text);
+        if (!cancelled && b.type === 'reasoning') setFullText(b.text);
       })
       .catch(() => {
-        fetchingRef.current = false;
-        message.error('加载完整思考内容失败');
+        if (!cancelled) message.error('加载完整思考内容失败');
       });
-  };
+    return () => {
+      cancelled = true;
+    };
+  }, [block.id, block.text_truncated, source]);
 
   return (
-    <Think
-      className="block-reasoning"
-      loading={live}
-      defaultExpanded={live}
-      onExpand={(expanded) => {
-        if (expanded) loadFull();
-      }}
-      title={live ? '深度思考中…' : '已深度思考'}
-    >
-      <div className="block-reasoning-text" ref={textRef}>
-        {text || '…'}
-      </div>
-    </Think>
+    <div className="block-reasoning-text" ref={textRef}>
+      {text || '…'}
+    </div>
   );
-});
+}
 
 /** Mounted only when the node expands: stringify args lazily and fetch the
  * full block when the history payload dropped oversized arguments. */
@@ -353,26 +346,40 @@ const InterruptCard = memo(function InterruptCard({
 });
 
 /** 进入 ThoughtChain 的块类型。 */
-type ChainBlock = Extract<Block, { type: 'tool' | 'plan' | 'subagent' }>;
+type ChainBlock = Extract<Block, { type: 'reasoning' | 'tool' | 'plan' | 'subagent' }>;
 
-/** tool/plan/subagent → ThoughtChain 节点；状态图标由执行状态驱动。 */
+/** reasoning/tool/plan/subagent → ThoughtChain 节点；状态图标由执行状态驱动。
+ *  live 为消息级流式标记（计划清单等使用）；streaming 表示该块正是流式尾部。 */
 function chainItem(
   block: ChainBlock,
   allBlocks: Block[],
   live: boolean,
+  streaming: boolean,
   source: BlockSource,
 ): ThoughtChainItemType {
   switch (block.type) {
+    case 'reasoning':
+      return {
+        key: block.id,
+        icon: <BulbOutlined />,
+        status: streaming ? 'loading' : undefined,
+        title: '深度思考',
+        collapsible: true,
+        content: <ReasoningContent block={block} live={streaming} source={source} />,
+      };
     case 'tool':
       return {
         key: block.id,
         title: (
           <Flex align="center" gap={8}>
             <span className="block-tool-name">{block.name}</span>
-            {block.kind !== 'tool' && <Tag>{block.kind}</Tag>}
+            {block.kind !== 'tool' && <Tag style={{ marginInlineEnd: 0 }}>{block.kind}</Tag>}
+            {block.status !== 'running' && (
+              <span className="block-tool-duration">{block.duration_ms ?? 0} ms</span>
+            )}
           </Flex>
         ),
-        description: block.status === 'running' ? '执行中…' : `${block.duration_ms ?? 0} ms`,
+        description: block.status === 'running' ? '执行中…' : undefined,
         status: CHAIN_STATUS[block.status],
         collapsible: true,
         content: <ToolDetail block={block} source={source} />,
@@ -406,6 +413,7 @@ function chainItem(
             blocks={children}
             live={live && block.status === 'running'}
             source={source}
+            embedded
           />
         ),
       };
@@ -413,14 +421,102 @@ function chainItem(
   }
 }
 
+/** 一段连续的过程块：整组折叠成一行摘要，展开后是单条 ThoughtChain。 */
+function ProcessGroup({
+  blocks,
+  allBlocks,
+  live,
+  streaming,
+  source,
+  embedded = false,
+}: {
+  blocks: ChainBlock[];
+  allBlocks: Block[];
+  /** 消息级流式标记：驱动计划清单等不依赖位置的状态。 */
+  live: boolean;
+  /** 组内最后一块正是消息的流式尾部。 */
+  streaming: boolean;
+  source: BlockSource;
+  /** 嵌套在子智能体节点内：外层节点已是折叠容器，不再套一层 Think。 */
+  embedded?: boolean;
+}) {
+  const tail = blocks[blocks.length - 1];
+  // 流式时跟随最新节点展开，等价旧版 Think 的 defaultExpanded={live}。
+  const followId = streaming && tail?.type === 'reasoning' ? tail.id : undefined;
+  const [expandedKeys, setExpandedKeys] = useState<string[]>(() =>
+    followId ? [followId] : [],
+  );
+  const keysTouchedRef = useRef(false);
+  useEffect(() => {
+    if (keysTouchedRef.current) return;
+    setExpandedKeys(followId ? [followId] : []);
+  }, [followId]);
+
+  // 结束后整组自动折叠成一行；用户手动开合过则尊重其选择。
+  const [expanded, setExpanded] = useState(streaming);
+  const expandedTouchedRef = useRef(false);
+  useEffect(() => {
+    if (expandedTouchedRef.current) return;
+    setExpanded(streaming);
+  }, [streaming]);
+
+  const chain = (
+    <ThoughtChain
+      className="block-chain"
+      items={blocks.map((b) =>
+        chainItem(b, allBlocks, live, streaming && b.id === tail?.id, source),
+      )}
+      expandedKeys={expandedKeys}
+      onExpand={(keys) => {
+        keysTouchedRef.current = true;
+        setExpandedKeys(keys);
+      }}
+    />
+  );
+  if (embedded) return chain;
+
+  const reasoningCount = blocks.filter((b) => b.type === 'reasoning').length;
+  const toolCount = blocks.filter((b) => b.type === 'tool').length;
+  const singleReasoning = blocks.length === 1 && blocks[0].type === 'reasoning';
+  const summary = [`已完成 ${blocks.length} 步`];
+  if (reasoningCount > 0) summary.push(`思考 ${reasoningCount} 次`);
+  if (toolCount > 0) summary.push(`工具 ${toolCount} 次`);
+
+  return (
+    <Think
+      className="block-process"
+      expanded={expanded}
+      loading={streaming}
+      onExpand={(next) => {
+        expandedTouchedRef.current = true;
+        setExpanded(next);
+      }}
+      title={
+        streaming
+          ? tail?.type === 'reasoning'
+            ? '深度思考中…'
+            : '正在执行…'
+          : singleReasoning
+            ? '已深度思考'
+            : summary.join(' · ')
+      }
+    >
+      {chain}
+    </Think>
+  );
+}
+
 export default function BlocksRenderer({
   blocks,
   live,
   source,
+  embedded = false,
 }: {
   blocks: Block[];
   live: boolean;
   source: BlockSource;
+  /** 子智能体节点内部：过程块直接平铺成链，不再套外层折叠。 */
+  embedded?: boolean;
 }) {
   const nodes: ReactNode[] = [];
   // 顶层块 = 无 parent 的块；子智能体的子块由对应节点递归渲染。
@@ -429,40 +525,40 @@ export default function BlocksRenderer({
   // 子智能体…），前面的思考段必然已被关闭。因此只有位于序列末尾的块才
   // 可能仍在流式，已翻篇的思考/文本块不再跟随消息级的 live 转圈。
   const lastBlockId = topLevel[topLevel.length - 1]?.id;
-  // 连续的 tool/plan/subagent 合并为一条 ThoughtChain，块顺序保持不变。
-  let chain: ChainBlock[] = [];
-  const flushChain = () => {
-    if (chain.length === 0) return;
+  // 连续的过程块（思考/工具/计划/子智能体）归为一组：整组折叠成一行，
+  // 组内合并为一条 ThoughtChain；文本等正文块会把相邻过程组隔开。
+  let group: ChainBlock[] = [];
+  const flushGroup = () => {
+    if (group.length === 0) return;
     nodes.push(
-      <ThoughtChain
-        key={`chain-${chain[0].id}`}
-        className="block-chain"
-        items={chain.map((b) => chainItem(b, blocks, live, source))}
+      <ProcessGroup
+        key={`group-${group[0].id}`}
+        blocks={group}
+        allBlocks={blocks}
+        live={live}
+        streaming={live && group[group.length - 1].id === lastBlockId}
+        source={source}
+        embedded={embedded}
       />,
     );
-    chain = [];
+    group = [];
   };
 
   for (const block of topLevel) {
     const blockLive = live && block.id === lastBlockId;
     switch (block.type) {
+      case 'reasoning':
       case 'tool':
       case 'plan':
       case 'subagent':
-        chain.push(block);
-        break;
-      case 'reasoning':
-        flushChain();
-        nodes.push(
-          <ReasoningBlock key={block.id} block={block} live={blockLive} source={source} />,
-        );
+        group.push(block);
         break;
       case 'text':
-        flushChain();
+        flushGroup();
         nodes.push(<Markdown key={block.id} text={block.text} live={blockLive} />);
         break;
       case 'notice':
-        flushChain();
+        flushGroup();
         nodes.push(
           <Alert
             key={block.id}
@@ -474,7 +570,7 @@ export default function BlocksRenderer({
         );
         break;
       case 'interrupt':
-        flushChain();
+        flushGroup();
         nodes.push(<InterruptCard key={block.id} block={block} />);
         break;
       default:
@@ -482,6 +578,6 @@ export default function BlocksRenderer({
         break;
     }
   }
-  flushChain();
+  flushGroup();
   return <>{nodes}</>;
 }

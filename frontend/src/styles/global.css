@@ -537,16 +537,23 @@ body {
   align-items: center;
 }
 
-/* ---------- blocks（Think / ThoughtChain 渲染，这里只做主题微调） ---------- */
+/* ---------- blocks（过程组 Think + 内层 ThoughtChain，这里只做主题微调） ---------- */
 
-.block-reasoning {
+.block-process {
   margin-bottom: 10px;
 }
 
-/* 思考标题行保持轻量的灰色观感。 */
-.block-reasoning .ant-think-status-wrapper {
+/* 过程摘要行保持轻量的灰色观感。 */
+.block-process .ant-think-status-wrapper {
   color: #9ca3af;
   font-size: 12.5px;
+}
+
+/* 展开区不再缩进加竖线：链自身的图标连线已提供层级感。 */
+.block-process .ant-think-content {
+  margin-top: 2px;
+  padding-inline-start: 0;
+  border-inline-start: none;
 }
 
 .block-reasoning-text {
@@ -559,7 +566,16 @@ body {
 }
 
 .block-chain {
-  margin-bottom: 10px;
+  margin-bottom: 6px;
+}
+
+/* 压紧行距：图标与文字间距、描述行下边距都小于默认值。 */
+.block-chain .ant-thought-chain-node {
+  gap: 8px;
+}
+
+.block-chain .ant-thought-chain-node-description {
+  margin-block-end: 4px;
 }
 
 /* 节点内容与下一个节点的间距比默认紧凑些。 */
@@ -570,6 +586,12 @@ body {
 .block-tool-name {
   font-family: 'SFMono-Regular', Consolas, monospace;
   font-weight: 500;
+}
+
+.block-tool-duration {
+  color: #9ca3af;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .block-tool-detail {
