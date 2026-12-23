@@ -421,6 +421,38 @@ function chainItem(
   }
 }
 
+/** 外层折叠壳：流式时展开，结束后收成一行；用户手动开合过则尊重其选择。 */
+function ProcessFold({
+  streaming,
+  title,
+  children,
+}: {
+  streaming: boolean;
+  title: ReactNode;
+  children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(streaming);
+  const touchedRef = useRef(false);
+  useEffect(() => {
+    if (touchedRef.current) return;
+    setExpanded(streaming);
+  }, [streaming]);
+  return (
+    <Think
+      className="block-process"
+      expanded={expanded}
+      loading={streaming}
+      onExpand={(next) => {
+        touchedRef.current = true;
+        setExpanded(next);
+      }}
+      title={title}
+    >
+      {children}
+    </Think>
+  );
+}
+
 /** 一段连续的过程块：整组折叠成一行摘要，展开后是单条 ThoughtChain。 */
 function ProcessGroup({
   blocks,
@@ -442,7 +474,7 @@ function ProcessGroup({
 }) {
   const tail = blocks[blocks.length - 1];
   // 流式时跟随最新节点展开，等价旧版 Think 的 defaultExpanded={live}。
-  const followId = streaming && tail?.type === 'reasoning' ? tail.id : undefined;
+  const followId = streaming && tail.type === 'reasoning' ? tail.id : undefined;
   const [expandedKeys, setExpandedKeys] = useState<string[]>(() =>
     followId ? [followId] : [],
   );
@@ -452,19 +484,11 @@ function ProcessGroup({
     setExpandedKeys(followId ? [followId] : []);
   }, [followId]);
 
-  // 结束后整组自动折叠成一行；用户手动开合过则尊重其选择。
-  const [expanded, setExpanded] = useState(streaming);
-  const expandedTouchedRef = useRef(false);
-  useEffect(() => {
-    if (expandedTouchedRef.current) return;
-    setExpanded(streaming);
-  }, [streaming]);
-
   const chain = (
     <ThoughtChain
       className="block-chain"
       items={blocks.map((b) =>
-        chainItem(b, allBlocks, live, streaming && b.id === tail?.id, source),
+        chainItem(b, allBlocks, live, streaming && b.id === tail.id, source),
       )}
       expandedKeys={expandedKeys}
       onExpand={(keys) => {
@@ -483,17 +507,11 @@ function ProcessGroup({
   if (toolCount > 0) summary.push(`工具 ${toolCount} 次`);
 
   return (
-    <Think
-      className="block-process"
-      expanded={expanded}
-      loading={streaming}
-      onExpand={(next) => {
-        expandedTouchedRef.current = true;
-        setExpanded(next);
-      }}
+    <ProcessFold
+      streaming={streaming}
       title={
         streaming
-          ? tail?.type === 'reasoning'
+          ? tail.type === 'reasoning'
             ? '深度思考中…'
             : '正在执行…'
           : singleReasoning
@@ -502,7 +520,7 @@ function ProcessGroup({
       }
     >
       {chain}
-    </Think>
+    </ProcessFold>
   );
 }
 
