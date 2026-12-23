@@ -113,6 +113,7 @@ const PARAM_COLUMNS = [
 
 export default function McpPage() {
   const user = useAuth((s) => s.user);
+  const demoMode = useAuth((s) => s.demoMode);
   const isAdmin = user?.role === 'admin';
   const [servers, setServers] = useState<McpServer[]>([]);
   const [loading, setLoading] = useState(false);
@@ -384,17 +385,26 @@ export default function McpPage() {
                       gap={6}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <Tooltip title={server.enabled ? '禁用' : '启用'}>
+                      <Tooltip title={demoMode ? '演示模式下不可修改' : server.enabled ? '禁用' : '启用'}>
                         <Switch
                           size="small"
                           checked={server.enabled}
+                          disabled={demoMode}
                           onChange={(checked) => void toggle(server, checked)}
                         />
                       </Tooltip>
-                      <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(server)} />
-                      <Popconfirm title="删除该 MCP 服务？" onConfirm={() => void remove(server)}>
-                        <Button size="small" type="text" danger icon={<DeleteOutlined />} />
-                      </Popconfirm>
+                      <Tooltip title={demoMode ? '演示模式下不可修改' : ''}>
+                        <span>
+                          <Button size="small" type="text" icon={<EditOutlined />} disabled={demoMode} onClick={() => openEdit(server)} />
+                        </span>
+                      </Tooltip>
+                      <Tooltip title={demoMode ? '演示模式下不可删除' : ''}>
+                        <Popconfirm title="删除该 MCP 服务？" disabled={demoMode} onConfirm={() => void remove(server)}>
+                          <span>
+                            <Button size="small" type="text" danger icon={<DeleteOutlined />} disabled={demoMode} />
+                          </span>
+                        </Popconfirm>
+                      </Tooltip>
                     </Flex>
                   )}
                 </Flex>

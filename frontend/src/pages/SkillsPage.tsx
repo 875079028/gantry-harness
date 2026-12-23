@@ -39,6 +39,7 @@ type ContentResult =
 
 export default function SkillsPage() {
   const user = useAuth((s) => s.user);
+  const demoMode = useAuth((s) => s.demoMode);
   const isAdmin = user?.role === 'admin';
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(false);
@@ -210,20 +211,26 @@ export default function SkillsPage() {
                       gap={8}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <Tooltip title={skill.enabled ? '禁用' : '启用'}>
+                      <Tooltip title={demoMode ? '演示模式下不可修改' : skill.enabled ? '禁用' : '启用'}>
                         <Switch
                           size="small"
                           checked={skill.enabled}
+                          disabled={demoMode}
                           onChange={(checked) => void toggle(skill, checked)}
                         />
                       </Tooltip>
-                      <Popconfirm
-                        title="删除该 Skill？"
-                        description="目录文件将一并删除"
-                        onConfirm={() => void remove(skill)}
-                      >
-                        <Button size="small" type="text" danger icon={<DeleteOutlined />} />
-                      </Popconfirm>
+                      <Tooltip title={demoMode ? '演示模式下不可删除' : ''}>
+                        <Popconfirm
+                          title="删除该 Skill？"
+                          description="目录文件将一并删除"
+                          disabled={demoMode}
+                          onConfirm={() => void remove(skill)}
+                        >
+                          <span>
+                            <Button size="small" type="text" danger icon={<DeleteOutlined />} disabled={demoMode} />
+                          </span>
+                        </Popconfirm>
+                      </Tooltip>
                     </Flex>
                   )}
                 </Flex>
