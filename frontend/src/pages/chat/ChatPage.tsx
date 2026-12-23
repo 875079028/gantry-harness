@@ -300,7 +300,7 @@ export default function ChatPage() {
     try {
       await patchConversation({ permission_mode: mode });
       message.success(
-        mode === 'allow_all' ? '已允许所有权限，敏感操作将自动执行' : '已切换为每次询问'
+        mode === 'allow_all' ? '已允许所有权限，敏感操作将自动执行' : '已切换为按安全设置'
       );
     } catch (err) {
       message.error(err instanceof Error ? err.message : '切换失败');
@@ -471,7 +471,7 @@ export default function ChatPage() {
                       >
                         {permissionMode === 'allow_all'
                           ? '跳过所有审批自动执行（上传/技能目录仍只读）'
-                          : '敏感操作按「设置 → 安全设置」逐次审批'}
+                          : '是否审批由「设置 → 安全设置」中的策略决定'}
                       </div>
                     </>
                   )}
@@ -481,7 +481,7 @@ export default function ChatPage() {
                       label: (
                         <span>
                           <LockOutlined style={{ marginRight: 5 }} />
-                          每次询问
+                          按安全设置
                         </span>
                       ),
                     },

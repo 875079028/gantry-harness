@@ -640,7 +640,7 @@ function SecurityTab() {
   return (
     <div style={{ maxWidth: 640 }}>
       <Typography.Text type="secondary" style={{ fontSize: 13, display: 'block', marginBottom: 16 }}>
-        控制「每次询问」模式下哪些操作需要审批。上传目录与技能目录始终只读；会话中选择「允许所有权限」将跳过此处所有审批。
+        控制「按安全设置」模式下哪些操作需要审批。上传目录与技能目录始终只读；会话中选择「允许所有权限」将跳过此处所有审批。
       </Typography.Text>
       <Card title="命令执行审批" size="small" style={{ marginBottom: 16 }}>
         <Radio.Group
@@ -655,7 +655,7 @@ function SecurityTab() {
         {settings.execute_policy === 'rules' && (
           <div style={{ marginTop: 12 }}>
             <div style={{ color: '#9ca3af', fontSize: 12, marginBottom: 8 }}>
-              通配符匹配完整命令（如 rm *、git push*），按顺序首条命中生效；未命中的命令默认需要审批。
+              通配符匹配完整命令（如 rm *、git push*），按顺序首条命中生效；未命中的命令自动允许。
             </div>
             {settings.execute_rules.map((rule, idx) => (
               <Flex key={idx} gap={8} style={{ marginBottom: 8 }}>
@@ -692,6 +692,11 @@ function SecurityTab() {
             >
               添加规则
             </Button>
+            {!settings.execute_rules.some((r) => r.action === 'ask') && (
+              <div style={{ color: '#f59e0b', fontSize: 12, marginTop: 8 }}>
+                没有「需要审批」的规则，所有 shell 命令将直接执行。
+              </div>
+            )}
           </div>
         )}
         {settings.execute_policy === 'never_ask' && (

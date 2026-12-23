@@ -165,7 +165,7 @@ def _execute_interrupt(security: dict) -> bool | InterruptOnConfig | None:
             for rule in rules:
                 if fnmatchcase(command, rule.get("pattern", "")):
                     return rule.get("action", "ask") == "ask"
-            return True  # unmatched commands default to approval
+            return False  # blacklist semantics: unmatched commands run freely
 
         return InterruptOnConfig(
             allowed_decisions=["approve", "reject", "edit"], when=when
