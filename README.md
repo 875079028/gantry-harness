@@ -1,9 +1,9 @@
 <div align="center">
   <img src="frontend/logo.png" alt="Gantry" width="120" />
   <h1>Gantry Harness</h1>
+  <h2>最小最精简功能完善轻量级Harness平台</h2>
 </div>
 
-### 最小最精简非AI开发的轻量级Harness平台：
 -   :two_men_holding_hands: 多用户隔离的流式对话（思考/工具调用/规划/人工审批全状态展示）
 -  :fireworks: 多模态文件上传（图片直接视觉理解、文档自动提取注入）
 -  :date: 跨会话长期记忆
@@ -42,6 +42,10 @@
 - 可通过环境变量覆盖初始值：`GANTRY_DEFAULT_ADMIN_USERNAME` / `GANTRY_DEFAULT_ADMIN_PASSWORD`（仅首次初始化生效）。
 - **安全提示**：管理员账号为共享账号，**演示模式下密码不支持在页面修改**（个人设置仅可改昵称），如需变更请直接更新数据库 `users.password_hash`（Argon2 哈希）；对外部署前建议通过环境变量 `GANTRY_DEFAULT_ADMIN_PASSWORD` 设置新初始密码。非演示部署（`GANTRY_DEMO_MODE=false`）管理员可在个人设置中正常改密。
 - 其他用户通过登录页注册（普通成员）；管理员可在「设置 → 系统设置」关闭注册。演示模式下注册强制关闭且不可开启。
+
+## 更新计划
+1. 专家团员工
+2. 多消息通知通道
 
 ## 技术栈
 
