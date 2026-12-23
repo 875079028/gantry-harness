@@ -366,49 +366,6 @@ body {
   text-align: center;
 }
 
-.conv-item {
-  padding: 10px 12px;
-  border-radius: 10px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-  transition: background 0.15s;
-}
-
-.conv-item:hover {
-  background: #f5f6fa;
-}
-
-.conv-item.active {
-  background: #eef2ff;
-}
-
-.conv-item-title {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13.5px;
-  color: #374151;
-}
-
-.conv-item.active .conv-item-title {
-  color: #4f46e5;
-  font-weight: 500;
-}
-
-.conv-item-delete {
-  opacity: 0;
-  color: #9ca3af;
-  transition: opacity 0.15s;
-}
-
-.conv-item:hover .conv-item-delete {
-  opacity: 1;
-}
-
 .chat-main {
   flex: 1;
   min-width: 0;
@@ -439,11 +396,28 @@ body {
   white-space: nowrap;
 }
 
-.chat-messages {
+.chat-messages-wrap {
+  position: relative;
   flex: 1;
+  min-height: 0;
+}
+
+.chat-messages {
+  height: 100%;
   overflow-y: auto;
   /* Cap the reading column at 880px; center it on wide/4K displays. */
   padding: 24px max(24px, calc((100% - 880px) / 2));
+}
+
+/* 顶部翻页加载指示：悬浮在列表上方，不占布局。 */
+.chat-loading-more {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
 }
 
 .chat-empty {
@@ -460,6 +434,11 @@ body {
   /* Keep the composer aligned with the message column. */
   padding: 12px max(24px, calc((100% - 880px) / 2)) 18px;
   border-top: 1px solid #f3f4f6;
+}
+
+/* 输入区待发附件列表与输入框的间距。 */
+.chat-attach-preview {
+  margin-bottom: 8px;
 }
 
 .attach-btn {
@@ -510,40 +489,29 @@ body {
   }
 }
 
-.msg-row {
-  margin-bottom: 20px;
-}
+/* ---------- 消息气泡（@ant-design/x Bubble 布局，这里只做主题微调） ---------- */
 
-.msg-user {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.msg-user-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  max-width: 78%;
-}
-
-.msg-user-bubble {
-  max-width: 100%;
+/* 用户气泡：品牌紫渐变覆盖组件默认填充色；限宽避免长文本拉满整行。 */
+.ant-bubble-end .ant-bubble-content.msg-user-bubble {
+  max-width: min(78%, 680px);
   background: linear-gradient(135deg, #4f46e5, #6366f1);
   color: #fff;
-  padding: 10px 16px;
-  border-radius: 14px 14px 4px 14px;
   font-size: 14px;
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.msg-assistant {
-  display: flex;
-  gap: 12px;
+/* 气泡内附件卡片与文字的间距；历史消息不可追加上传，隐藏「+」按钮。 */
+.msg-user-bubble .msg-attachments {
+  margin-bottom: 6px;
 }
 
+.msg-user-bubble .ant-attachment-list-upload-btn {
+  display: none;
+}
+
+/* 助手气泡内容区：min-width 保证宽表格/代码块在气泡内滚动。 */
 .msg-body {
   flex: 1;
   min-width: 0;

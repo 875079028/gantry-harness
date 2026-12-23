@@ -8,6 +8,7 @@ the original file stays readable by the agent under /uploads/.
 import asyncio
 import base64
 import uuid
+from datetime import date
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile, status
@@ -58,7 +59,9 @@ async def save_upload(user_id: int, upload: UploadFile) -> dict:
     if not data:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "文件为空")
 
-    directory = settings.uploads_dir(user_id)
+    # Shard into YYYY/MM subdirectories so long-lived deployments don't end
+    # up with thousands of files in one flat directory.
+    directory = settings.uploads_dir(user_id) / date.today().strftime("%Y/%m")
     directory.mkdir(parents=True, exist_ok=True)
     file_id = f"{uuid.uuid4().hex}{ext}"
     await asyncio.to_thread((directory / file_id).write_bytes, data)
@@ -75,10 +78,17 @@ def _user_file(user_id: int, file_id: str) -> Path:
     # file_id is a server-generated uuid + ext; reject anything path-like.
     if "/" in file_id or "\\" in file_id or ".." in file_id:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "非法附件引用")
-    path = settings.uploads_dir(user_id) / file_id
-    if not path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"附件不存在：{file_id}")
-    return path
+    root = settings.uploads_dir(user_id)
+    path = root / file_id
+    if path.is_file():
+        return path
+    # New uploads live in YYYY/MM shards; scan them (legacy uploads from
+    # before sharding sit flat in the root and are served by the check above).
+    for shard in root.glob("????/??"):
+        candidate = shard / file_id
+        if candidate.is_file():
+            return candidate
+    raise HTTPException(status.HTTP_404_NOT_FOUND, f"附件不存在：{file_id}")
 
 
 def extract_text(path: Path) -> str:

@@ -325,12 +325,13 @@ function ModelConfigTab() {
           },
           {
             title: '操作',
-            width: isAdmin ? 260 : 90,
+            width: isAdmin ? 200 : 60,
             render: (_, record) => (
               <Space size={4}>
                 <Tooltip title="连通性测试">
                   <Button
                     size="small"
+                    type="text"
                     icon={<ExperimentOutlined />}
                     loading={testingId === record.id}
                     onClick={() => void runTest(record)}
@@ -352,10 +353,19 @@ function ModelConfigTab() {
                         onClick={() => void setDefault(record)}
                       />
                     </Tooltip>
-                    <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(record)} />
+                    <Tooltip title="编辑">
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<EditOutlined />}
+                        onClick={() => openEdit(record)}
+                      />
+                    </Tooltip>
                     {!record.is_default && (
                       <Popconfirm title="删除该模型配置？" onConfirm={() => void remove(record)}>
-                        <Button size="small" danger icon={<DeleteOutlined />} />
+                        <Tooltip title="删除">
+                          <Button size="small" type="text" danger icon={<DeleteOutlined />} />
+                        </Tooltip>
                       </Popconfirm>
                     )}
                   </>

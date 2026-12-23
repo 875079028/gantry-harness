@@ -5,7 +5,6 @@ import {
   DeleteOutlined,
   GithubOutlined,
   LogoutOutlined,
-  MessageOutlined,
   PlusOutlined,
   SearchOutlined,
   SettingOutlined,
@@ -23,14 +22,14 @@ import {
   Layout,
   Menu,
   Modal,
-  Popconfirm,
   Progress,
   Spin,
   Tag,
   Tooltip,
   message,
 } from 'antd';
-import { useEffect, useRef, useState, type UIEvent } from 'react';
+import { Conversations, type Conversation } from '@ant-design/x';
+import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import type { UsageStats, User } from '../api/types';
@@ -170,6 +169,39 @@ export default function AppLayout() {
     void selectConversation(id);
   };
 
+  const convItems = useMemo<Conversation[]>(
+    () => conversations.map((c) => ({ key: String(c.id), label: c.title })),
+    [conversations],
+  );
+
+  // 会话行「…」菜单：删除前弹窗二次确认。
+  const convMenu = useCallback(
+    (conv: Conversation) => ({
+      items: [
+        {
+          key: 'delete',
+          icon: <DeleteOutlined />,
+          label: '删除',
+          danger: true,
+          onClick: () => {
+            Modal.confirm({
+              title: '删除该会话？',
+              content: '聊天记录将一并删除',
+              okText: '删除',
+              okButtonProps: { danger: true },
+              cancelText: '取消',
+              onOk: () =>
+                deleteConversation(Number(conv.key)).catch((err) =>
+                  message.error(err instanceof Error ? err.message : '删除失败'),
+                ),
+            });
+          },
+        },
+      ],
+    }),
+    [deleteConversation],
+  );
+
   const onHistoryScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     if (convHasMore && !convLoading && el.scrollTop + el.clientHeight >= el.scrollHeight - 24) {
@@ -223,34 +255,16 @@ export default function AppLayout() {
             </div>
           )}
           <div className="history-list" ref={historyListRef} onScroll={onHistoryScroll}>
-            {conversations.map((conv) => (
-              <div
-                key={conv.id}
-                className={`conv-item${
-                  location.pathname === '/chat' && conv.id === activeId ? ' active' : ''
-                }`}
-                onClick={() => openConversation(conv.id)}
-              >
-                <MessageOutlined style={{ color: '#9ca3af', fontSize: 13 }} />
-                <span className="conv-item-title">{conv.title}</span>
-                <Popconfirm
-                  title="删除该会话？"
-                  description="聊天记录将一并删除"
-                  onConfirm={(e) => {
-                    e?.stopPropagation();
-                    void deleteConversation(conv.id).catch((err) =>
-                      message.error(err instanceof Error ? err.message : '删除失败'),
-                    );
-                  }}
-                  onCancel={(e) => e?.stopPropagation()}
-                >
-                  <DeleteOutlined
-                    className="conv-item-delete"
-                    onClick={(e) => e.stopPropagation()}
-                  />
-                </Popconfirm>
-              </div>
-            ))}
+            <Conversations
+              items={convItems}
+              activeKey={
+                location.pathname === '/chat' && activeId !== null
+                  ? String(activeId)
+                  : undefined
+              }
+              onActiveChange={(key) => openConversation(Number(key))}
+              menu={convMenu}
+            />
             {conversations.length === 0 && !convLoading && (
               <div style={{ textAlign: 'center', color: '#c0c4cc', padding: 16, fontSize: 12.5 }}>
                 {searchText.trim() ? '未找到相关对话' : '暂无历史对话'}

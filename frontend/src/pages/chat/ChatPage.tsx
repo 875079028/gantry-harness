@@ -1,13 +1,28 @@
 import {
-  FileImageOutlined,
+  BarChartOutlined,
+  CodeOutlined,
   FileTextOutlined,
   FolderOpenOutlined,
   LoadingOutlined,
   LockOutlined,
   PaperClipOutlined,
+  ProjectOutlined,
   UnlockOutlined,
 } from '@ant-design/icons';
-import { Sender, Welcome } from '@ant-design/x';
+import {
+  Attachments,
+  Bubble,
+  Prompts,
+  Sender,
+  Welcome,
+  type PromptProps,
+} from '@ant-design/x';
+import type {
+  BubbleDataType,
+  BubbleListRef,
+  RolesType,
+} from '@ant-design/x/es/bubble/BubbleList';
+import type { SenderRef } from '@ant-design/x/es/sender';
 import { Alert, Avatar, Button, Drawer, Flex, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import BlocksRenderer from '../../components/chat/BlocksRenderer';
@@ -25,6 +40,37 @@ const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 // so it moves into a Drawer opened from the chat header.
 const NARROW_QUERY = '(max-width: 1100px)';
 
+// 空会话欢迎页的快捷提示，点击即填入输入框。
+const PROMPTS: PromptProps[] = [
+  {
+    key: 'code',
+    icon: <CodeOutlined />,
+    label: '帮我开发一个页面',
+    description: '从小工具到完整 Web 应用',
+  },
+  {
+    key: 'doc',
+    icon: <FileTextOutlined />,
+    label: '分析一份文档',
+    description: '上传 PDF / Word，提炼要点与结论',
+  },
+  {
+    key: 'data',
+    icon: <BarChartOutlined />,
+    label: '处理一份数据',
+    description: '清洗、分析并生成图表',
+  },
+  {
+    key: 'plan',
+    icon: <ProjectOutlined />,
+    label: '规划一个任务',
+    description: '拆解步骤并逐步执行',
+  },
+];
+
+/** 发送前的待发附件：thumbUrl 是本地 objectURL，仅用于输入区预览。 */
+type PendingAttachment = UploadedFile & { thumbUrl?: string };
+
 function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
@@ -37,105 +83,87 @@ function useMediaQuery(query: string): boolean {
   return matches;
 }
 
-function FileChip({
-  file,
-  onRemove,
-}: {
-  file: Pick<UploadedFile, 'name' | 'kind'>;
-  onRemove?: () => void;
-}) {
+// 气泡内容靠 memo 挡住流式 delta 引发的整列重渲染（Markdown 重解析很贵）。
+const UserBubble = memo(function UserBubble({ msg }: { msg: Message }) {
+  const files = (msg.blocks_json ?? [])
+    .filter((b) => b.type === 'attachments')
+    .flatMap((b) => (b.type === 'attachments' ? b.files : []));
   return (
-    <Tag
-      icon={
-        file.kind === 'image' ? (
-          <FileImageOutlined style={{ color: '#4f46e5' }} />
-        ) : (
-          <FileTextOutlined style={{ color: '#0891b2' }} />
-        )
-      }
-      closable={!!onRemove}
-      onClose={onRemove}
-      style={{ marginInlineEnd: 0 }}
-    >
-      <span
-        style={{
-          display: 'inline-block',
-          maxWidth: 220,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-          verticalAlign: 'bottom',
-        }}
-      >
-        {file.name}
-      </span>
-    </Tag>
-  );
-}
-
-// History rows keep their message reference across store updates, so memo
-// skips re-rendering (and re-parsing markdown for) the whole list per delta.
-const UserMessage = memo(function UserMessage({ msg }: { msg: Message }) {
-  return (
-    <div className="msg-row msg-user">
-      <div className="msg-user-wrap">
-        {(msg.blocks_json ?? [])
-          .filter((b) => b.type === 'attachments')
-          .flatMap((b) => (b.type === 'attachments' ? b.files : []))
-          .map((f) => (
-            <FileChip key={f.id} file={f} />
-          ))}
-        <div className="msg-user-bubble">{msg.content}</div>
-      </div>
-    </div>
+    <>
+      {files.length > 0 && (
+        <Attachments
+          className="msg-attachments"
+          items={files.map((f) => ({ uid: f.id, name: f.name, size: f.size }))}
+        />
+      )}
+      {msg.content}
+    </>
   );
 });
 
-const AssistantMessage = memo(function AssistantMessage({ msg, live }: { msg: Message; live: boolean }) {
+const AssistantBubble = memo(function AssistantBubble({ msg }: { msg: Message }) {
   const blocks = msg.blocks_json ?? [];
+  // 流式中只有最后一条消息的 status 是 running，无需从列表层传 live 标记。
+  const live = msg.status === 'running';
   // Stable identity so memoized block cards survive live-message re-renders.
   const source = useMemo(
     () => ({ conversationId: msg.conversation_id, messageId: msg.id }),
     [msg.conversation_id, msg.id],
   );
   return (
-    <div className="msg-row msg-assistant">
-      <Avatar src={logo} shape="square" size={32} style={{ flexShrink: 0 }} />
-      <div className="msg-body">
-        <BlocksRenderer blocks={blocks} live={live && msg.status === 'running'} source={source} />
-        {msg.status === 'running' && blocks.length === 0 && (
-          <span style={{ color: '#9ca3af', fontSize: 13 }}>
-            <LoadingOutlined spin /> 正在思考…
+    <>
+      <BlocksRenderer blocks={blocks} live={live} source={source} />
+      {live && blocks.length === 0 && (
+        <span style={{ color: '#9ca3af', fontSize: 13 }}>
+          <LoadingOutlined spin /> 正在思考…
+        </span>
+      )}
+      {msg.status === 'done' && blocks.length === 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          message="模型未返回任何内容，可能触发了内容安全过滤。请调整提问方式后重试。"
+          style={{ margin: '6px 0' }}
+        />
+      )}
+      {msg.status === 'error' && (
+        <div style={{ color: '#ef4444', fontSize: 13, marginTop: 6 }}>
+          回答出错：{msg.error ?? '未知错误'}
+        </div>
+      )}
+      <div className="msg-meta">
+        {live && (
+          <span>
+            <LoadingOutlined spin /> 生成中
           </span>
         )}
-        {msg.status === 'done' && blocks.length === 0 && (
-          <Alert
-            type="warning"
-            showIcon
-            message="模型未返回任何内容，可能触发了内容安全过滤。请调整提问方式后重试。"
-            style={{ margin: '6px 0' }}
-          />
+        {msg.status === 'stopped' && <Tag>已停止</Tag>}
+        {msg.status === 'done' && msg.usage_json && (
+          <span>tokens: {msg.usage_json.total_tokens}</span>
         )}
-        {msg.status === 'error' && (
-          <div style={{ color: '#ef4444', fontSize: 13, marginTop: 6 }}>
-            回答出错：{msg.error ?? '未知错误'}
-          </div>
-        )}
-        <div className="msg-meta">
-          {msg.status === 'running' && (
-            <span>
-              <LoadingOutlined spin /> 生成中
-            </span>
-          )}
-          {msg.status === 'stopped' && <Tag>已停止</Tag>}
-          {msg.status === 'done' && msg.usage_json && (
-            <span>tokens: {msg.usage_json.total_tokens}</span>
-          )}
-        </div>
       </div>
-    </div>
+    </>
   );
 });
+
+// 模块级常量：引用稳定，Bubble.List 的逐项 memo 才能跳过未变化的消息。
+// autoScroll 关闭（内置贴底容差仅 1px 且首屏不落底），滚动由本页逻辑控制。
+const BUBBLE_ROLES: RolesType = {
+  user: {
+    placement: 'end',
+    variant: 'filled',
+    shape: 'round',
+    classNames: { content: 'msg-user-bubble' },
+    messageRender: (msg: Message) => <UserBubble msg={msg} />,
+  },
+  assistant: {
+    placement: 'start',
+    variant: 'borderless',
+    avatar: { src: logo, shape: 'square', size: 32 },
+    classNames: { content: 'msg-body' },
+    messageRender: (msg: Message) => <AssistantBubble msg={msg} />,
+  },
+};
 
 export default function ChatPage() {
   const {
@@ -160,11 +188,15 @@ export default function ChatPage() {
   } = useChat();
 
   const [input, setInput] = useState('');
-  const [attachments, setAttachments] = useState<UploadedFile[]>([]);
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  // 卸载清理时读取最新附件，释放未发送的预览 objectURL。
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
   const [uploadingCount, setUploadingCount] = useState(0);
   const [filesOpen, setFilesOpen] = useState(false);
   const narrow = useMediaQuery(NARROW_QUERY);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<BubbleListRef>(null);
+  const senderRef = useRef<SenderRef>(null);
   // Stick-to-bottom: follow streaming output only while the user stays near
   // the bottom; scrolling up to read history must not be yanked back down.
   const stickToBottomRef = useRef(true);
@@ -179,6 +211,13 @@ export default function ChatPage() {
   // null = legacy config without declared modalities; keep image support.
   const supportsImage = (currentModel?.input_modalities ?? ['text', 'image']).includes('image');
   const permissionMode: PermissionMode = active?.permission_mode ?? draftPermissionMode;
+
+  // content 直接引用 store 的 Message 对象：未变化的消息浅比较相等，
+  // Bubble.List 的逐项 memo 才不会在流式 delta 时重渲染整列。
+  const items = useMemo<BubbleDataType[]>(
+    () => messages.map((m) => ({ key: m.id, role: m.role, content: m })),
+    [messages],
+  );
 
   useEffect(() => {
     void loadModels();
@@ -197,8 +236,15 @@ export default function ChatPage() {
     prependAnchorRef.current = null;
   }, [activeId]);
 
+  useEffect(
+    () => () => {
+      attachmentsRef.current.forEach((f) => f.thumbUrl && URL.revokeObjectURL(f.thumbUrl));
+    },
+    [],
+  );
+
   useLayoutEffect(() => {
-    const el = scrollRef.current;
+    const el = listRef.current?.nativeElement;
     if (!el) return;
     if (prependAnchorRef.current !== null) {
       el.scrollTop = el.scrollHeight - prependAnchorRef.current;
@@ -223,8 +269,14 @@ export default function ChatPage() {
     }
   }, [messages]);
 
+  // 输入区附件增减会改变其高度，贴底状态下保持最新消息可见。
+  useLayoutEffect(() => {
+    const el = listRef.current?.nativeElement;
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [attachments.length, uploadingCount]);
+
   const onMessagesScroll = () => {
-    const el = scrollRef.current;
+    const el = listRef.current?.nativeElement;
     if (!el) return;
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
     if (
@@ -250,6 +302,8 @@ export default function ChatPage() {
     stickToBottomRef.current = true;
     const pending = attachments;
     setAttachments([]);
+    // 预览缩略图随附件离开输入区，立即释放 objectURL。
+    pending.forEach((f) => f.thumbUrl && URL.revokeObjectURL(f.thumbUrl));
     try {
       await send(text, pending);
     } catch (err) {
@@ -270,7 +324,9 @@ export default function ChatPage() {
         method: 'POST',
         body: form,
       });
-      setAttachments((prev) => [...prev, uploaded]);
+      // 本地缩略图仅用于发送前预览；消息里的附件只保留文件卡片。
+      const thumbUrl = uploaded.kind === 'image' ? URL.createObjectURL(file) : undefined;
+      setAttachments((prev) => [...prev, thumbUrl ? { ...uploaded, thumbUrl } : uploaded]);
     } catch (err) {
       message.error(err instanceof Error ? err.message : '上传失败');
     } finally {
@@ -342,65 +398,86 @@ export default function ChatPage() {
           </Flex>
         </div>
 
-        <div className="chat-messages" ref={scrollRef} onScroll={onMessagesScroll}>
-          {loadingMessages ? (
-            <div className="chat-empty">
-              <Spin />
-            </div>
-          ) : !activeId || messages.length === 0 ? (
-            <div className="chat-empty">
-              <Welcome
-                variant="borderless"
-                icon={<Avatar src={logo} shape="square" size={52} />}
-                title="有什么可以帮你？"
-                description="支持任务规划 · 工具调用 · 文档、数据处理 · 代码开发"
-              />
-              {models.length === 0 && (
-                <Tag color="warning" style={{ marginTop: 12 }}>
-                  尚未配置对话模型，请先到「设置」页添加
-                </Tag>
-              )}
-            </div>
-          ) : (
-            <>
-              {loadingMoreMessages && (
-                <Flex justify="center" style={{ padding: '4px 0 8px' }}>
-                  <Spin size="small" />
-                </Flex>
-              )}
-              {messages.map((msg, idx) =>
-                msg.role === 'user' ? (
-                  <UserMessage key={msg.id} msg={msg} />
-                ) : (
-                  <AssistantMessage
-                    key={msg.id}
-                    msg={msg}
-                    live={busy && idx === messages.length - 1}
-                  />
-                ),
-              )}
-            </>
-          )}
-        </div>
+        {loadingMessages ? (
+          <div className="chat-empty">
+            <Spin />
+          </div>
+        ) : !activeId || messages.length === 0 ? (
+          <div className="chat-empty">
+            <Welcome
+              variant="borderless"
+              icon={<Avatar src={logo} shape="square" size={52} />}
+              title="有什么可以帮你？"
+              description="支持任务规划 · 工具调用 · 文档、数据处理 · 代码开发"
+            />
+            <Prompts
+              items={PROMPTS}
+              wrap
+              style={{ marginTop: 24, maxWidth: 720 }}
+              onItemClick={({ data }) => {
+                setInput(String(data.label));
+                senderRef.current?.focus();
+              }}
+            />
+            {models.length === 0 && (
+              <Tag color="warning" style={{ marginTop: 16 }}>
+                尚未配置对话模型，请先到「设置」页添加
+              </Tag>
+            )}
+          </div>
+        ) : (
+          <div className="chat-messages-wrap">
+            {loadingMoreMessages && (
+              <div className="chat-loading-more">
+                <Spin size="small" />
+              </div>
+            )}
+            <Bubble.List
+              ref={listRef}
+              className="chat-messages"
+              autoScroll={false}
+              items={items}
+              roles={BUBBLE_ROLES}
+              onScroll={onMessagesScroll}
+            />
+          </div>
+        )}
 
         <div className="chat-input">
-          {(attachments.length > 0 || uploadingCount > 0) && (
-            <Flex wrap gap={6} style={{ marginBottom: 8 }}>
-              {attachments.map((f, i) => (
-                <FileChip
-                  key={f.id}
-                  file={f}
-                  onRemove={() => setAttachments((prev) => prev.filter((_, j) => j !== i))}
-                />
-              ))}
-              {uploadingCount > 0 && (
-                <Tag icon={<LoadingOutlined spin />} style={{ marginInlineEnd: 0 }}>
-                  上传中…
-                </Tag>
-              )}
-            </Flex>
+          {attachments.length > 0 && (
+            <Attachments
+              className="chat-attach-preview"
+              accept={supportsImage ? `${IMAGE_ACCEPT},${DOC_ACCEPT}` : DOC_ACCEPT}
+              // 卡片列表末尾的「+」是继续添加入口，与回形针同一条上传链路。
+              beforeUpload={(file) => {
+                void uploadFile(file as File);
+                return false;
+              }}
+              items={attachments.map((f) => ({
+                uid: f.id,
+                name: f.name,
+                size: f.size,
+                thumbUrl: f.thumbUrl,
+              }))}
+              onRemove={(item) => {
+                setAttachments((prev) => {
+                  const target = prev.find((f) => f.id === item.uid);
+                  if (target?.thumbUrl) URL.revokeObjectURL(target.thumbUrl);
+                  return prev.filter((f) => f.id !== item.uid);
+                });
+              }}
+            />
+          )}
+          {uploadingCount > 0 && (
+            <Tag
+              icon={<LoadingOutlined spin />}
+              style={{ marginInlineEnd: 0, marginBottom: 8 }}
+            >
+              上传中…
+            </Tag>
           )}
           <Sender
+            ref={senderRef}
             value={input}
             onChange={setInput}
             onSubmit={handleSend}

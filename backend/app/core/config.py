@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     # LangGraph super-step ceiling. deepagents' middleware chain (todos,
     # summarization, HITL, ...) makes each tool round cost several steps, so
     # the framework default of 25 is far too low for multi-step tasks.
-    recursion_limit: int = 100
+    recursion_limit: int = 200
 
     # Sandbox (Docker) execution: per-user container resource limits. The
     # default prebuilt image is pulled on first use (local build as fallback);
