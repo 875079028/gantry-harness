@@ -31,7 +31,6 @@ import logo from '../../../logo.png';
 
 const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp,.gif';
 const DOC_ACCEPT = '.pdf,.txt,.md,.docx';
-const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
 // Below this width the inline file panel would squeeze the chat column,
 // so it moves into a Drawer opened from the chat header.
@@ -253,6 +252,15 @@ export default function ChatPage() {
     [],
   );
 
+  // 模型切到不支持图片输入后附件入口整体关闭：清掉草稿里已不可发送的
+  // 待发附件（后端对这类附件同样会拦截），并提示用户原因。
+  useEffect(() => {
+    if (supportsImage || attachmentsRef.current.length === 0) return;
+    attachmentsRef.current.forEach((f) => f.thumbUrl && URL.revokeObjectURL(f.thumbUrl));
+    setAttachments([]);
+    message.warning('已切换到不支持图片输入的模型，待发送附件已移除');
+  }, [supportsImage]);
+
   useLayoutEffect(() => {
     const el = scrollBoxOf(listRef.current);
     if (!el) return;
@@ -322,8 +330,9 @@ export default function ChatPage() {
   };
 
   const uploadFile = async (file: File) => {
-    if (!supportsImage && IMAGE_EXT_RE.test(file.name)) {
-      message.warning('当前模型不支持图片输入，可更换支持图像的模型');
+    // 未勾选「图像」输入类型的模型：附件上传入口整体关闭（文档也走同一入口）。
+    if (!supportsImage) {
+      message.warning('当前模型不支持图片输入，附件上传已关闭');
       return;
     }
     setUploadingCount((n) => n + 1);
@@ -457,7 +466,7 @@ export default function ChatPage() {
           {attachments.length > 0 && (
             <Attachments
               className="chat-attach-preview"
-              accept={supportsImage ? `${IMAGE_ACCEPT},${DOC_ACCEPT}` : DOC_ACCEPT}
+              accept={`${IMAGE_ACCEPT},${DOC_ACCEPT}`}
               // 卡片列表末尾的「+」是继续添加入口，与回形针同一条上传链路。
               beforeUpload={(file) => {
                 void uploadFile(file as File);
@@ -498,6 +507,10 @@ export default function ChatPage() {
               )
             }
             onPasteFile={(files) => {
+              if (!supportsImage) {
+                message.warning('当前模型不支持图片输入，附件上传已关闭');
+                return;
+              }
               // 一次粘贴可能带多个文件，逐个走同一上传链路。
               Array.from(files).forEach((file) => void uploadFile(file));
             }}
@@ -512,28 +525,31 @@ export default function ChatPage() {
               // prefix controls keep their own focus.
               <Flex align="center" gap={2} onMouseDown={(e) => e.stopPropagation()}>
                 <Upload
-                  accept={supportsImage ? `${IMAGE_ACCEPT},${DOC_ACCEPT}` : DOC_ACCEPT}
+                  accept={`${IMAGE_ACCEPT},${DOC_ACCEPT}`}
                   multiple
                   showUploadList={false}
                   beforeUpload={(file) => {
                     void uploadFile(file as File);
                     return false;
                   }}
-                  disabled={busy}
+                  disabled={busy || !supportsImage}
                 >
+                  {/* 禁用态按钮不触发鼠标事件，Tooltip 需要一层 span 才能浮出。 */}
                   <Tooltip
                     title={
                       supportsImage
                         ? '上传图片或文档（png/jpg/webp/gif/pdf/txt/md/docx）'
-                        : '当前模型仅支持文档（pdf/txt/md/docx）'
+                        : '当前模型不支持图片输入，附件上传已关闭'
                     }
                   >
-                    <Button
-                      type="text"
-                      icon={<PaperClipOutlined />}
-                      disabled={busy}
-                      className="attach-btn"
-                    />
+                    <span>
+                      <Button
+                        type="text"
+                        icon={<PaperClipOutlined />}
+                        disabled={busy || !supportsImage}
+                        className="attach-btn"
+                      />
+                    </span>
                   </Tooltip>
                 </Upload>
                 {/* Mode hint lives inside the dropdown footer: a wrapping Tooltip
