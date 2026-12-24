@@ -61,6 +61,11 @@ interface ChatState {
 
 let controller: AbortController | null = null;
 let streamConvId: number | null = null;
+// Highest event seq applied by the current stream. Every (re)subscribe replays
+// the run's FULL event buffer; comparing against this lets resume / reattach
+// skip already-applied events instead of resetting the message (the reset
+// collapses its height and makes the chat page re-scroll from the top).
+let streamLastSeq = 0;
 
 function closeCurrentStream() {
   controller?.abort();
@@ -142,6 +147,9 @@ function applyEvent(
   ev: SSEEnvelope,
 ) {
   if (get().activeId !== convId || streamConvId !== convId) return;
+  // Buffer replay re-delivers events this stream already applied: skip them.
+  if (ev.seq <= streamLastSeq) return;
+  streamLastSeq = ev.seq;
 
   const patchAssistant = (fn: (m: Message) => Message) => {
     set((s) => {
@@ -348,32 +356,44 @@ export const useChat = create<ChatState>((set, get) => {
     }
   };
 
-  const attach = (convId: number, url: string, method: 'GET' | 'POST', body?: unknown) => {
+  const attach = (
+    convId: number,
+    url: string,
+    method: 'GET' | 'POST',
+    body?: unknown,
+    keepState = false,
+  ) => {
     closeCurrentStream();
     controller = new AbortController();
     streamConvId = convId;
-    // Every subscribe replays the run's FULL event buffer (from run_started).
-    // Reset the assistant message so replay rebuilds it from scratch instead
-    // of stacking duplicate cards/text onto DB-loaded or streamed blocks.
-    // status/error go too: a resumed legacy run still carries its earlier
-    // error, which would otherwise flash until the first replayed event lands
-    // (the backend builds the agent before the stream starts).
-    set((s) => {
-      const messages = [...s.messages];
-      for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i].role === 'assistant') {
-          messages[i] = {
-            ...messages[i],
-            content: '',
-            blocks_json: [],
-            status: 'running',
-            error: null,
-          };
-          break;
+    // keepState: the message was built live from this same run's events, so the
+    // seq filter in applyEvent skips the replayed prefix and only the events
+    // missed in between get applied — the page keeps its scroll position.
+    if (!keepState) {
+      streamLastSeq = 0;
+      // Every subscribe replays the run's FULL event buffer (from run_started).
+      // Reset the assistant message so replay rebuilds it from scratch instead
+      // of stacking duplicate cards/text onto DB-loaded or streamed blocks.
+      // status/error go too: a resumed legacy run still carries its earlier
+      // error, which would otherwise flash until the first replayed event lands
+      // (the backend builds the agent before the stream starts).
+      set((s) => {
+        const messages = [...s.messages];
+        for (let i = messages.length - 1; i >= 0; i--) {
+          if (messages[i].role === 'assistant') {
+            messages[i] = {
+              ...messages[i],
+              content: '',
+              blocks_json: [],
+              status: 'running',
+              error: null,
+            };
+            break;
+          }
         }
-      }
-      return { messages };
-    });
+        return { messages };
+      });
+    }
     openStream({
       url,
       method,
@@ -402,7 +422,9 @@ export const useChat = create<ChatState>((set, get) => {
           const run = await api<RunInfo | null>(`/conversations/${convId}/run`);
           if (get().activeId !== convId || get().runStatus === 'idle') return;
           if (run && (run.status === 'running' || run.status === 'waiting_user')) {
-            attach(convId, `/conversations/${convId}/stream`, 'GET');
+            // Same run handle continues: keep the streamed message and let the
+            // seq filter fill only the events missed while disconnected.
+            attach(convId, `/conversations/${convId}/stream`, 'GET', undefined, true);
           } else {
             await settle(convId);
           }
@@ -710,12 +732,22 @@ export const useChat = create<ChatState>((set, get) => {
       const id = get().activeId;
       if (!id) return;
       set({ runStatus: 'running' });
-      attach(id, `/conversations/${id}/resume`, 'POST', {
-        interrupt_id: interruptId,
-        decision,
-        answer: extra?.answer ?? null,
-        edited_args: extra?.edited_args ?? null,
-      });
+      // A live pause resumes the same run handle (event seq continues), so the
+      // message stays in place and replay only fills the gap. Legacy step-limit
+      // continues start a fresh handle whose seq restarts at 1: rebuild.
+      const legacy = interruptId.startsWith('legacy-');
+      attach(
+        id,
+        `/conversations/${id}/resume`,
+        'POST',
+        {
+          interrupt_id: interruptId,
+          decision,
+          answer: extra?.answer ?? null,
+          edited_args: extra?.edited_args ?? null,
+        },
+        !legacy,
+      );
     },
 
     newChat: () => {
