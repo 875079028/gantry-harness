@@ -46,6 +46,14 @@ _KILL_WRAPPER = (
     'rm -f "$p"; exit 0'
 )
 
+# runc cannot fork the exec init when the pids cgroup is full (leaked background
+# servers). The command never ran, so restart + retry once is safe. Match only
+# fork-failure signatures, never ordinary command errors.
+_EXEC_INFRA_MARKERS = (
+    "procReady not received",
+    "resource temporarily unavailable",
+)
+
 
 def _docker(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
     return subprocess.run(
@@ -136,6 +144,21 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
                 msg = f"sandbox container failed to start: {run.stderr.strip()}"
                 raise RuntimeError(msg)
 
+    # ---------- self-healing ----------
+
+    def _recover_exhausted(self, exit_code: int, stderr: str) -> bool:
+        """Restart the container when exec failed on PID exhaustion (exit 128).
+
+        Returns True if the caller should retry the exec once. Leaked nohup/&
+        preview servers accumulate over the container's lifetime; a restart
+        reaps them all (workspace is a bind mount, files are untouched).
+        """
+        if exit_code != 128 or not any(m in stderr for m in _EXEC_INFRA_MARKERS):
+            return False
+        log.warning("沙箱 %s 进程数耗尽（exec 无法 fork），重启容器后重试", self._name)
+        _docker("restart", self._name, timeout=90)
+        return True
+
     # ---------- execution ----------
 
     def _exec_argv(self, command: str, token: str) -> list[str]:
@@ -203,6 +226,12 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
                 capture_output=True, text=True, errors="replace",
                 stdin=subprocess.DEVNULL, timeout=effective,
             )
+            if self._recover_exhausted(proc.returncode, proc.stderr):
+                proc = subprocess.run(
+                    self._exec_argv(command, token),
+                    capture_output=True, text=True, errors="replace",
+                    stdin=subprocess.DEVNULL, timeout=effective,
+                )
         except subprocess.TimeoutExpired as e:
             self._kill_group(token)
             return self._timeout_response(effective, e.output or "", e.stderr or "")
@@ -235,6 +264,16 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
             )
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), effective)
+            if await asyncio.to_thread(
+                self._recover_exhausted, proc.returncode, stderr.decode(errors="replace")
+            ):
+                proc = await asyncio.create_subprocess_exec(
+                    *self._exec_argv(command, token),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    stdin=asyncio.subprocess.DEVNULL,
+                )
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), effective)
         except asyncio.TimeoutError:
             out, err = await self._reap(proc, token)
             return self._timeout_response(effective, out, err)
