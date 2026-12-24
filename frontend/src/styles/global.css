@@ -715,6 +715,12 @@ body {
   text-align: center;
 }
 
+/* 审批卡片（warning）上的序号胶囊换成琥珀系，与所在卡片同色。 */
+.block-interrupt.ant-alert-warning .interrupt-q-index {
+  background: #ffe58f;
+  color: #874d00;
+}
+
 /* 已处理卡片的回答回显：白底引用块。 */
 .interrupt-answer {
   margin-top: 6px;
@@ -733,21 +739,9 @@ body {
   color: #9ca3af;
 }
 
-/* 审批请求行：工具名用 Tag 展示，说明文字退为次要色。 */
-.interrupt-request {
-  margin-bottom: 10px;
-}
-
-.interrupt-request-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 13px;
-}
-
+/* 审批请求行：工具名 Tag 内联在文本行里，说明文字退为次要色。 */
 .interrupt-tool-name {
-  margin-inline-end: 0;
+  margin-inline: 4px 6px;
   font-family: 'SFMono-Regular', Consolas, monospace;
 }
 
@@ -768,8 +762,40 @@ body {
   word-break: break-all;
 }
 
-.interrupt-actions {
-  margin-top: 10px;
+/* 步数上限卡片：文本行下方的白底数据胶囊（与参数块同一套边框色，
+   数值取琥珀深色，与 warning 标题同色系）。 */
+.interrupt-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.interrupt-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 12px;
+  background: #fff;
+  border: 1px solid #f0f0f2;
+  border-radius: 8px;
+}
+
+.interrupt-stat-value {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #ad6800;
+  font-variant-numeric: tabular-nums;
+}
+
+.interrupt-stat-label {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+/* 已处理：胶囊数值退为中性灰，退出视觉焦点。 */
+.block-interrupt.resolved .interrupt-stat-value {
+  color: #6b7280;
 }
 
 /* ---------- markdown ---------- */

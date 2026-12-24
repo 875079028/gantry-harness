@@ -5,6 +5,7 @@ import {
   LoadingOutlined,
   QuestionCircleOutlined,
   SafetyOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
 import { Think, ThoughtChain, type ThoughtChainItemType } from '@ant-design/x';
 import { Alert, Button, Flex, Input, Modal, Spin, Tag, message } from 'antd';
@@ -159,6 +160,8 @@ const InterruptCard = memo(function InterruptCard({
 }) {
   const resumeInterrupt = useChat((s) => s.resumeInterrupt);
   const isQuestion = block.kind === 'user_input';
+  // Step-budget pause: continue / cancel instead of answer / approve.
+  const isRecursion = block.kind === 'recursion_limit';
   // Structured questions (one input each); old blocks fall back to the prompt text.
   const questions = isQuestion
     ? block.questions?.length
@@ -185,10 +188,12 @@ const InterruptCard = memo(function InterruptCard({
   };
 
   const decisionLabel: Record<string, string> = {
-    approve: '已批准',
-    reject: '已拒绝',
+    approve: isRecursion ? '已继续' : '已批准',
+    reject: isRecursion ? '已取消' : '已拒绝',
     edit: '已修改参数',
     answer: '已回答',
+    cancelled: '已取消',
+    aborted: '已中止',
     expired: '已失效（服务重启）',
   };
 
@@ -219,25 +224,39 @@ const InterruptCard = memo(function InterruptCard({
   );
 
   return (
-    // 提问用 info（主题 colorInfo 即品牌靛蓝），审批用 warning（琥珀警示），
-    // 语义一眼可辨；底色/边框色全部取自主题 token。图标内联进标题行，
-    // 让图标、标题与下方问题文本共用同一左缘（Alert 自带图标列会缩进正文）。
+    // 提问用 info（主题 colorInfo 即品牌靛蓝），审批 / 步数上限用 warning
+    // （琥珀警示，都需要用户做决定），语义一眼可辨；底色/边框色全部取自主题
+    // token。三种卡片共用同一套行布局：文本行（多条带序号胶囊）+ 下方白色
+    // 区块（输入框 / 参数块 / 数据胶囊）+ 右对齐操作。图标内联进标题行，
+    // 让图标、标题与下方正文共用同一左缘（Alert 自带图标列会缩进正文）。
     <Alert
       className={`block-interrupt${block.resolved ? ' resolved' : ''}`}
       type={isQuestion ? 'info' : 'warning'}
       message={
         <span className="interrupt-title">
-          {isQuestion ? <QuestionCircleOutlined /> : <SafetyOutlined />}
-          {isQuestion ? '助手向你提问' : '操作审批'}
+          {isRecursion ? (
+            <ThunderboltOutlined />
+          ) : isQuestion ? (
+            <QuestionCircleOutlined />
+          ) : (
+            <SafetyOutlined />
+          )}
+          {isRecursion
+            ? '工具调用次数已达上限'
+            : isQuestion
+              ? '助手向你提问'
+              : '操作审批'}
         </span>
       }
       action={
         block.resolved ? (
           <Tag
             color={
-              block.decision === 'reject'
+              block.decision === 'reject' && !isRecursion
                 ? 'red'
-                : block.decision === 'expired'
+                : block.decision === 'expired' ||
+                    block.decision === 'cancelled' ||
+                    block.decision === 'aborted'
                   ? 'default'
                   : 'green'
             }
@@ -248,7 +267,44 @@ const InterruptCard = memo(function InterruptCard({
         ) : undefined
       }
       description={
-        isQuestion ? (
+        isRecursion ? (
+          <>
+            <div className="interrupt-question">
+              <div className="interrupt-question-text">
+                <span>
+                  {block.resolved
+                    ? '本轮回答的执行步数达到单次运行上限。'
+                    : '本轮回答的执行步数已达单次运行上限，助手已暂停。继续将从当前进度接着处理；取消则结束本次回答，已生成的内容会保留。'}
+                </span>
+              </div>
+              <div className="interrupt-stats">
+                <div className="interrupt-stat">
+                  <span className="interrupt-stat-value">{block.limit ?? '—'}</span>
+                  <span className="interrupt-stat-label">步数上限</span>
+                </div>
+                <div className="interrupt-stat">
+                  <span className="interrupt-stat-value">{block.tool_calls ?? 0}</span>
+                  <span className="interrupt-stat-label">工具调用</span>
+                </div>
+              </div>
+            </div>
+            {!block.resolved && (
+              <Flex gap={8} justify="flex-end">
+                <Button loading={submitting} onClick={() => act('reject')}>
+                  取消
+                </Button>
+                <Button
+                  type="primary"
+                  icon={<ThunderboltOutlined />}
+                  loading={submitting}
+                  onClick={() => act('approve')}
+                >
+                  继续执行
+                </Button>
+              </Flex>
+            )}
+          </>
+        ) : isQuestion ? (
           <>
             {questionList}
             {block.resolved ? (
@@ -282,26 +338,27 @@ const InterruptCard = memo(function InterruptCard({
           </>
         ) : (
           <>
+            {/* 每条请求 = 文本行 + 下方参数块，与提问卡片的问题行同构 */}
             {(block.requests ?? []).map((req, i) => (
-              <div key={i} className="interrupt-request">
-                <div className="interrupt-request-line">
-                  <span>请求执行</span>
-                  <Tag className="interrupt-tool-name">{req.tool_name}</Tag>
-                  {req.description && (
-                    <span className="interrupt-request-desc">{req.description}</span>
+              <div key={i} className="interrupt-question">
+                <div className="interrupt-question-text">
+                  {(block.requests ?? []).length > 1 && (
+                    <span className="interrupt-q-index">{i + 1}</span>
                   )}
+                  <span>
+                    请求执行
+                    <Tag className="interrupt-tool-name">{req.tool_name}</Tag>
+                    {req.description && (
+                      <span className="interrupt-request-desc">{req.description}</span>
+                    )}
+                  </span>
                 </div>
                 <pre className="interrupt-args">{JSON.stringify(req.args, null, 2)}</pre>
               </div>
             ))}
             {!block.resolved && (
-              <Flex gap={8} className="interrupt-actions">
-                <Button type="primary" loading={submitting} onClick={() => act('approve')}>
-                  批准
-                </Button>
-                <Button danger loading={submitting} onClick={() => act('reject')}>
-                  拒绝
-                </Button>
+              // 次要操作在左、主操作在最右，与提问 / 超限卡片的按钮排布一致。
+              <Flex gap={8} justify="flex-end">
                 <Button
                   loading={submitting}
                   onClick={() => {
@@ -310,6 +367,12 @@ const InterruptCard = memo(function InterruptCard({
                   }}
                 >
                   修改参数
+                </Button>
+                <Button danger loading={submitting} onClick={() => act('reject')}>
+                  拒绝
+                </Button>
+                <Button type="primary" loading={submitting} onClick={() => act('approve')}>
+                  批准
                 </Button>
               </Flex>
             )}

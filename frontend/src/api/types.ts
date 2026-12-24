@@ -106,10 +106,13 @@ export type Block =
   | (BlockBase & {
       type: 'interrupt';
       interrupt_id: string;
-      kind: 'user_input' | 'tool_approval';
+      kind: 'user_input' | 'tool_approval' | 'recursion_limit';
       prompt?: string;
       questions?: string[];
       requests?: ApprovalRequest[];
+      /** recursion_limit: 本次运行的步数上限与已发生的工具调用数。 */
+      limit?: number;
+      tool_calls?: number;
       resolved: boolean;
       decision?: string | null;
       answer?: string;
@@ -258,7 +261,8 @@ export type SSEEvent =
       type: 'tool_call_end';
       payload: {
         block_id: string;
-        status: 'ok' | 'error';
+        /** stopped only appears when replaying persisted blocks. */
+        status: 'ok' | 'error' | 'stopped';
         result_summary: string;
         duration_ms: number;
       };
@@ -273,10 +277,12 @@ export type SSEEvent =
       type: 'interrupt';
       payload: {
         interrupt_id: string;
-        kind: 'user_input' | 'tool_approval';
+        kind: 'user_input' | 'tool_approval' | 'recursion_limit';
         prompt?: string;
         questions?: string[];
         requests?: ApprovalRequest[];
+        limit?: number;
+        tool_calls?: number;
       };
     }
   | {

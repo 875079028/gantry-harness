@@ -6,12 +6,16 @@ frontend rendering -- live and replayed history share the same block model.
 """
 
 import asyncio
+import copy
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from typing import Any
+from uuid import uuid4
 
 from fastapi import HTTPException, status
+from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -167,6 +171,43 @@ def _extract_interrupts(state: Any) -> list[Any]:
     return found
 
 
+_RECURSION_LIMIT_RE = re.compile(r"Recursion limit of (\d+)")
+# Frontend-synthesized card id for a run that ended with the step-limit error
+# before a pause could be recorded (older backend, failed pause, restart).
+_LEGACY_INTERRUPT_RE = re.compile(r"legacy-(\d+)")
+
+
+def _is_recursion_error(exc: BaseException) -> bool:
+    """GraphRecursionError, or a wrapper carrying its canonical message
+    (middleware / runnable nesting may re-raise the original as a cause)."""
+    return isinstance(exc, GraphRecursionError) or bool(
+        _RECURSION_LIMIT_RE.search(str(exc))
+    )
+
+
+async def _pause_on_recursion_limit(
+    handle: RunHandle, translator: EventTranslator, limit: int
+) -> bool:
+    """Step budget exhausted is a pause, not a failure: the checkpoint keeps
+    the pending super-steps, so the user may continue from here (resume with
+    no input) or cancel. ``limit`` is the ceiling that was actually enforced,
+    shown on the card. Returns False if the pause itself could not be set
+    up, in which case the caller reports a plain run error."""
+    try:
+        interrupt_id = f"recursion-{uuid4().hex}"
+        payload = translator.add_recursion_limit(interrupt_id, limit)
+        handle.pending_interrupts[interrupt_id] = payload
+        handle.status = RunStatus.WAITING_USER
+        # Persist before publishing: resume rebuilds its translator from these
+        # blocks, and a page refresh reloads the card from the message.
+        await _persist_progress(handle, translator)
+        handle.publish("interrupt", payload)
+        return True
+    except Exception:  # noqa: BLE001 - pause failed: caller falls back to ERROR
+        log.exception("recursion pause failed (run=%s)", handle.run_id)
+        return False
+
+
 async def _produce(
     handle: RunHandle,
     agent: Any,
@@ -204,6 +245,10 @@ async def _produce(
         await asyncio.shield(handle.finish(RunStatus.STOPPED))
         raise
     except Exception as exc:  # noqa: BLE001 - report any provider/runtime error
+        if _is_recursion_error(exc) and await _pause_on_recursion_limit(
+            handle, translator, graph_config.get("recursion_limit", settings.recursion_limit)
+        ):
+            return
         log.exception("agent run failed (run=%s)", handle.run_id)
         await handle.finish(RunStatus.ERROR, str(exc))
 
@@ -306,6 +351,113 @@ async def start_chat(
         return handle
 
 
+async def _cancel_recursion_pause(
+    db: AsyncSession, handle: RunHandle, body: ResumeRequest
+) -> None:
+    """Recursion-limit card rejected: close the card and end the run like a
+    user stop, so the partial answer stays visible in the history."""
+    message = await db.get(Message, handle.message_id)
+    translator = EventTranslator(message.blocks_json if message else [])
+    translator.resolve_interrupt(body.interrupt_id, "reject")
+    handle.finalize = _make_finalize(handle, translator)
+    handle.pending_interrupts.clear()
+    handle.publish(
+        "interrupt_resolved",
+        {"interrupt_id": body.interrupt_id, "decision": "reject", "answer": None},
+    )
+    await handle.finish(RunStatus.STOPPED)
+
+
+async def _resume_legacy_recursion(
+    factory: Any,
+    manager: RunManager,
+    db: AsyncSession,
+    user: User,
+    conv: Conversation,
+    body: ResumeRequest,
+    message_id: int,
+) -> RunHandle:
+    """Continue / cancel a run that ended with the step-limit error (older
+    backend, failed pause, restart). The LangGraph checkpoint still holds the
+    pending super-steps, so resume it like the live pause card would."""
+    msg = await db.get(Message, message_id)
+    match = _RECURSION_LIMIT_RE.search(msg.error or "") if msg else None
+    if (
+        msg is None
+        or msg.conversation_id != conv.id
+        or msg.role != MessageRole.ASSISTANT
+        or msg.status != MessageStatus.ERROR
+        or match is None
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "审批请求不存在或已处理")
+    # The stream applies events to the conversation's last assistant message,
+    # and newer turns have moved the checkpoint on anyway.
+    latest_id = await db.scalar(
+        select(Message.id)
+        .where(Message.conversation_id == conv.id)
+        .order_by(Message.seq.desc())
+        .limit(1)
+    )
+    if latest_id != msg.id:
+        raise HTTPException(status.HTTP_409_CONFLICT, "该轮之后已有新消息，无法从断点继续")
+
+    model_config = await resolve_chat_model(db, conv)
+    agent = await _get_agent(db, factory, user, conv, model_config)
+    graph_config = {
+        "configurable": {"thread_id": thread_id(user.id, conv.id)},
+        "recursion_limit": settings.recursion_limit,
+    }
+    if body.decision == "approve":
+        state = await agent.aget_state(graph_config)
+        if not getattr(state, "next", None):
+            raise HTTPException(status.HTTP_409_CONFLICT, "该轮已无可继续的进度")
+
+    # deepcopy: EventTranslator mutates block dicts in place; sharing them with
+    # the loaded ORM value would confuse SQLAlchemy's change detection.
+    translator = EventTranslator(copy.deepcopy(msg.blocks_json or []))
+    translator.add_recursion_limit(body.interrupt_id, int(match.group(1)))
+    translator.resolve_interrupt(body.interrupt_id, body.decision)
+    run = await db.scalar(
+        select(Run).where(Run.message_id == msg.id).order_by(Run.id.desc()).limit(1)
+    )
+    if run is None:
+        run = Run(
+            conversation_id=conv.id,
+            user_id=user.id,
+            message_id=msg.id,
+            status=RunStatus.RUNNING,
+        )
+        db.add(run)
+        await db.commit()
+    handle = RunHandle(run_id=run.id, conversation_id=conv.id, message_id=msg.id)
+    handle.finalize = _make_finalize(handle, translator)
+    manager.register(handle)
+    # The original live buffer is gone: seed this handle so an SSE (re)attach
+    # replays the whole message, not just the continued segment.
+    for event_type, event_payload in translator.replay_events():
+        handle.publish(event_type, event_payload)
+    if body.decision != "approve":
+        await handle.finish(RunStatus.STOPPED)
+        return handle
+    async with SessionLocal() as db2:
+        await db2.execute(
+            update(Message)
+            .where(Message.id == msg.id)
+            .values(status=MessageStatus.RUNNING)
+        )
+        await db2.execute(
+            update(Run)
+            .where(Run.id == run.id)
+            .values(status=RunStatus.RUNNING, error=None, ended_at=None)
+        )
+        await db2.commit()
+    # Continue from the checkpoint's pending steps; no new input.
+    handle.task = asyncio.create_task(
+        _produce(handle, agent, None, graph_config, translator)
+    )
+    return handle
+
+
 async def resume_run(
     factory: Any,
     manager: RunManager,
@@ -316,7 +468,14 @@ async def resume_run(
 ) -> RunHandle:
     async with manager.lock(conv.id):
         handle = manager.get_active(conv.id)
-        if handle is None or handle.status != RunStatus.WAITING_USER:
+        if handle is None:
+            legacy = _LEGACY_INTERRUPT_RE.fullmatch(body.interrupt_id)
+            if legacy is not None:
+                return await _resume_legacy_recursion(
+                    factory, manager, db, user, conv, body, int(legacy.group(1))
+                )
+            raise HTTPException(status.HTTP_409_CONFLICT, "当前没有等待回答的请求")
+        if handle.status != RunStatus.WAITING_USER:
             raise HTTPException(status.HTTP_409_CONFLICT, "当前没有等待回答的请求")
         # The old task is done; clear it so stop() during the rebuild window
         # finalizes directly instead of "cancelling" a finished task.
@@ -325,8 +484,14 @@ async def resume_run(
         if payload is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "审批请求不存在或已处理")
 
-        if payload["kind"] == "user_input":
-            resume_value: Any = body.answer or ""
+        if payload["kind"] == "recursion_limit":
+            if body.decision != "approve":
+                await _cancel_recursion_pause(db, handle, body)
+                return handle
+            # Continue: no new input -- the checkpoint holds the pending steps.
+            graph_input: Any = None
+        elif payload["kind"] == "user_input":
+            graph_input = Command(resume=body.answer or "")
         else:
             requests = payload.get("requests", [])
             if body.decision == "approve":
@@ -346,6 +511,7 @@ async def resume_run(
             resume_value = (
                 decisions[0] if payload.get("per_call") else {"decisions": decisions}
             )
+            graph_input = Command(resume=resume_value)
 
         message = await db.get(Message, handle.message_id)
         translator = EventTranslator(message.blocks_json if message else [])
@@ -381,7 +547,7 @@ async def resume_run(
             "recursion_limit": settings.recursion_limit,
         }
         handle.task = asyncio.create_task(
-            _produce(handle, agent, Command(resume=resume_value), graph_config, translator)
+            _produce(handle, agent, graph_input, graph_config, translator)
         )
         return handle
 

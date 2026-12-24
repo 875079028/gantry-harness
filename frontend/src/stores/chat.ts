@@ -68,9 +68,18 @@ function closeCurrentStream() {
   streamConvId = null;
 }
 
-/** Terminal run: close running cards and demote in-progress todos to pending. */
+/** Terminal run: close running cards, demote in-progress todos to pending
+ *  and expire unanswered interrupt cards (their buttons would only 409). */
 function settleRunningBlocks(blocks: Block[], status: 'stopped' | 'error'): Block[] {
   return blocks.map((b) => {
+    if (b.type === 'interrupt' && !b.resolved) {
+      // stopped = the user ended the run; error = it died with the card pending.
+      return {
+        ...b,
+        resolved: true,
+        decision: status === 'stopped' ? 'cancelled' : 'expired',
+      } as Block;
+    }
     if ((b.type === 'tool' || b.type === 'subagent') && b.status === 'running') {
       return { ...b, status } as Block;
     }
@@ -93,14 +102,36 @@ function settleLoadedMessage(m: Message): Message {
   if (m.status !== 'error' && m.status !== 'stopped') return m;
   const blocks = m.blocks_json;
   if (!blocks) return m;
+  return { ...m, blocks_json: settleRunningBlocks(blocks, m.status) };
+}
+
+const LEGACY_RECURSION_RE = /Recursion limit of (\d+)/;
+
+/** Runs that ended with the step-limit error (older backend, failed pause)
+ *  still hold pending work in their checkpoint: surface them as the continue /
+ *  cancel card. Only the conversation's latest message can continue; earlier
+ *  ones show the same card closed as 已中止. A card the backend already
+ *  recorded (e.g. cancelled earlier) wins over synthesis. */
+function withLegacyRecursionCard(m: Message, isLast: boolean): Message {
+  const match = LEGACY_RECURSION_RE.exec(m.error ?? '');
+  if (m.status !== 'error' || !match) return m;
+  const blocks = m.blocks_json ?? [];
+  if (blocks.some((b) => b.type === 'interrupt' && b.kind === 'recursion_limit')) return m;
+  return { ...m, blocks_json: [...blocks, legacyRecursionCard(m, Number(match[1]), blocks, isLast)] };
+}
+
+function legacyRecursionCard(m: Message, limit: number, blocks: Block[], continuable: boolean): Block {
   return {
-    ...m,
-    blocks_json: settleRunningBlocks(blocks, m.status).map((b) =>
-      b.type === 'interrupt' && !b.resolved
-        ? ({ ...b, resolved: true, decision: 'expired' } as Block)
-        : b,
-    ),
-  };
+    id: `intr-legacy-${m.id}`,
+    type: 'interrupt',
+    interrupt_id: `legacy-${m.id}`,
+    kind: 'recursion_limit',
+    limit,
+    tool_calls: blocks.filter((b) => b.type === 'tool').length,
+    // Newer turns moved the checkpoint on: this one can only be shown closed.
+    resolved: !continuable,
+    ...(continuable ? {} : { decision: 'aborted' }),
+  } as Block;
 }
 
 /** Apply one SSE event to the last assistant message of the active conversation. */
@@ -283,12 +314,14 @@ function applyEvent(
       break;
     case 'run_error':
       set(() => ({ runStatus: 'idle' }));
-      patchAssistant((m) => ({
-        ...m,
-        status: 'error',
-        error: ev.payload.message,
-        blocks_json: settleRunningBlocks(m.blocks_json ?? [], 'error'),
-      }));
+      patchAssistant((m) => {
+        let blocks = settleRunningBlocks(m.blocks_json ?? [], 'error');
+        // The pause could not be recorded (e.g. persistence failed): still
+        // offer the card so the user can continue from the checkpoint.
+        const match = LEGACY_RECURSION_RE.exec(ev.payload.message);
+        if (match) blocks = [...blocks, legacyRecursionCard(m, Number(match[1]), blocks, true)];
+        return { ...m, status: 'error', error: ev.payload.message, blocks_json: blocks };
+      });
       break;
   }
 }
@@ -306,7 +339,9 @@ export const useChat = create<ChatState>((set, get) => {
       );
       if (get().activeId !== convId) return;
       // Reloaded history settles any block the dead run left spinning.
-      const settled = messages.map(settleLoadedMessage);
+      const settled = messages.map((m, i) =>
+        withLegacyRecursionCard(settleLoadedMessage(m), i === messages.length - 1),
+      );
       set({ messages: settled, runStatus: 'idle', msgHasMore: messages.length === limit });
     } catch {
       set({ runStatus: 'idle' });
@@ -320,11 +355,20 @@ export const useChat = create<ChatState>((set, get) => {
     // Every subscribe replays the run's FULL event buffer (from run_started).
     // Reset the assistant message so replay rebuilds it from scratch instead
     // of stacking duplicate cards/text onto DB-loaded or streamed blocks.
+    // status/error go too: a resumed legacy run still carries its earlier
+    // error, which would otherwise flash until the first replayed event lands
+    // (the backend builds the agent before the stream starts).
     set((s) => {
       const messages = [...s.messages];
       for (let i = messages.length - 1; i >= 0; i--) {
         if (messages[i].role === 'assistant') {
-          messages[i] = { ...messages[i], content: '', blocks_json: [] };
+          messages[i] = {
+            ...messages[i],
+            content: '',
+            blocks_json: [],
+            status: 'running',
+            error: null,
+          };
           break;
         }
       }
@@ -379,7 +423,9 @@ export const useChat = create<ChatState>((set, get) => {
       ]);
       if (get().activeId !== id) return;
       set({
-        messages: messages.map(settleLoadedMessage),
+        messages: messages.map((m, i) =>
+          withLegacyRecursionCard(settleLoadedMessage(m), i === messages.length - 1),
+        ),
         loadingMessages: false,
         msgHasMore: messages.length === MSG_PAGE_SIZE,
       });
@@ -531,7 +577,10 @@ export const useChat = create<ChatState>((set, get) => {
           const seen = new Set(s.messages.map((m) => m.id));
           return {
             messages: [
-              ...older.filter((m) => !seen.has(m.id)).map(settleLoadedMessage),
+              // Older pages never hold the latest message: limit cards stay closed.
+              ...older
+                .filter((m) => !seen.has(m.id))
+                .map((m) => withLegacyRecursionCard(settleLoadedMessage(m), false)),
               ...s.messages,
             ],
             msgHasMore: older.length === MSG_PAGE_SIZE,

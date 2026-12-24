@@ -341,6 +341,23 @@ class EventTranslator:
             }
             if per_call:
                 payload["per_call"] = True
+        self._upsert_interrupt_block(payload)
+        return payload
+
+    def add_recursion_limit(self, interrupt_id: str, limit: int) -> dict:
+        """Step budget exhausted: surfaced as a continue / cancel card instead
+        of a run error. ``tool_calls`` counts every tool card so far (nested
+        subagent calls included) for the card's summary."""
+        payload = {
+            "interrupt_id": interrupt_id,
+            "kind": "recursion_limit",
+            "limit": limit,
+            "tool_calls": sum(1 for b in self.blocks if b["type"] == "tool"),
+        }
+        self._upsert_interrupt_block(payload)
+        return payload
+
+    def _upsert_interrupt_block(self, payload: dict) -> None:
         self._close_streams()
         # Upsert by interrupt_id: an interrupt still pending after a partial
         # resume must not append a duplicate block to the persisted history.
@@ -348,7 +365,8 @@ class EventTranslator:
             (
                 b
                 for b in self.blocks
-                if b["type"] == "interrupt" and b.get("interrupt_id") == interrupt_id
+                if b["type"] == "interrupt"
+                and b.get("interrupt_id") == payload["interrupt_id"]
             ),
             None,
         )
@@ -357,7 +375,6 @@ class EventTranslator:
         else:
             block.update(payload, resolved=False, decision=None)
             block.pop("answer", None)
-        return payload
 
     @staticmethod
     def _normalize_approval(request: Any) -> dict:
@@ -379,3 +396,91 @@ class EventTranslator:
                 block["decision"] = decision
                 if detail:
                     block["answer"] = detail
+
+    # ---------- replay ----------
+
+    def replay_events(self) -> list[tuple[str, dict]]:
+        """Events that rebuild the current blocks on the frontend.
+
+        Used when a run is resumed without its original live buffer (a legacy
+        step-limit error): seeding the new handle with these makes an SSE
+        (re)attach replay the whole message, not just the continued segment.
+        """
+        out: list[tuple[str, dict]] = []
+        for b in self.blocks:
+            kind = b["type"]
+            if kind in ("reasoning", "text"):
+                if b.get("text"):
+                    out.append(
+                        (
+                            "reasoning_delta" if kind == "reasoning" else "content_delta",
+                            {"block_id": b["id"], "text": b["text"]},
+                        )
+                    )
+            elif kind == "notice":
+                out.append(("notice", {"block_id": b["id"], "text": b["text"]}))
+            elif kind == "tool":
+                out.append(
+                    (
+                        "tool_call_start",
+                        {
+                            "block_id": b["id"],
+                            "tool_call_id": b.get("tool_call_id", ""),
+                            "name": b["name"],
+                            "kind": b.get("kind", "tool"),
+                            "args": b.get("args") or {},
+                        },
+                    )
+                )
+                if b.get("status") != "running":
+                    out.append(self._end_event(b))
+            elif kind == "subagent":
+                out.append(
+                    (
+                        "subagent_start",
+                        {
+                            "block_id": b["id"],
+                            "name": b["name"],
+                            "description": b.get("description", ""),
+                        },
+                    )
+                )
+                if b.get("status") != "running":
+                    out.append(self._end_event(b))
+            elif kind == "plan":
+                out.append(
+                    ("plan_update", {"block_id": b["id"], "todos": b.get("todos") or []})
+                )
+            elif kind == "interrupt":
+                # Card fields only; resolution state travels as its own event.
+                payload = {
+                    k: v
+                    for k, v in b.items()
+                    if k not in ("id", "type", "parent_block_id", "resolved", "decision", "answer")
+                }
+                out.append(("interrupt", payload))
+                if b.get("resolved"):
+                    out.append(
+                        (
+                            "interrupt_resolved",
+                            {
+                                "interrupt_id": b["interrupt_id"],
+                                "decision": b.get("decision"),
+                                "answer": b.get("answer"),
+                            },
+                        )
+                    )
+        return out
+
+    @staticmethod
+    def _end_event(b: dict) -> tuple[str, dict]:
+        # tool cards and subagent cards share the same closing event.
+        return (
+            "tool_call_end",
+            {
+                "block_id": b["id"],
+                "status": b.get("status", "ok"),
+                "result_summary": b.get("result", ""),
+                "duration_ms": b.get("duration_ms", 0),
+            },
+        )

@@ -102,6 +102,10 @@ const AssistantBubble = memo(function AssistantBubble({ msg }: { msg: Message })
   const blocks = msg.blocks_json ?? [];
   // 流式中只有最后一条消息的 status 是 running，无需从列表层传 live 标记。
   const live = msg.status === 'running';
+  // 步数上限中止的回答由超限卡片（继续 / 取消）呈现，不再显示原始报错行。
+  const hasLimitCard = blocks.some(
+    (b) => b.type === 'interrupt' && b.kind === 'recursion_limit',
+  );
   // Stable identity so memoized block cards survive live-message re-renders.
   const source = useMemo(
     () => ({ conversationId: msg.conversation_id, messageId: msg.id }),
@@ -123,7 +127,7 @@ const AssistantBubble = memo(function AssistantBubble({ msg }: { msg: Message })
           style={{ margin: '6px 0' }}
         />
       )}
-      {msg.status === 'error' && (
+      {msg.status === 'error' && !hasLimitCard && (
         <div style={{ color: '#ef4444', fontSize: 13, marginTop: 6 }}>
           回答出错：{msg.error ?? '未知错误'}
         </div>
@@ -377,7 +381,7 @@ export default function ChatPage() {
           <span className="chat-header-title">{active?.title ?? '新对话'}</span>
           <Flex align="center" gap={10}>
             {runStatus === 'running' && <Tag color="processing">回答中</Tag>}
-            {runStatus === 'waiting_user' && <Tag color="warning">等待你的回复</Tag>}
+            {runStatus === 'waiting_user' && <Tag color="warning">等待你的处理</Tag>}
             {narrow && (
               <Tooltip title="文件空间">
                 <Button
@@ -499,7 +503,7 @@ export default function ChatPage() {
             }}
             placeholder={
               runStatus === 'waiting_user'
-                ? '请先在上方回复助手的问题 / 审批'
+                ? '请先在上方回复问题、审批操作或确认是否继续'
                 : '输入消息，Enter 发送，Shift+Enter 换行，可粘贴文件'
             }
             prefix={
