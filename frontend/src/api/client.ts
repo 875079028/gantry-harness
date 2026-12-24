@@ -86,6 +86,12 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   return res.json() as Promise<T>;
 }
 
+/** Authenticated blob fetch for inline previews (images, PDFs, text). */
+export async function fetchBlob(path: string): Promise<Blob> {
+  const res = await request(path);
+  return res.blob();
+}
+
 /** Authenticated file download: fetch as blob, then save via an object URL. */
 export async function download(path: string, filename: string): Promise<void> {
   const res = await request(path);

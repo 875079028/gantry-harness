@@ -15,6 +15,7 @@ import copy from 'copy-to-clipboard';
 import { useCallback, useEffect, useState, type Key } from 'react';
 import { api, download } from '../../api/client';
 import { formatBytes } from '../../utils/format';
+import type { PreviewFile } from './FilePreviewDrawer';
 
 interface FileEntry {
   name: string;
@@ -39,7 +40,7 @@ const ROOTS = [
 
 const ROOT_KEYS = ROOTS.map((r) => `${r.root}:`);
 
-const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
+const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'];
 const DOC_EXTS = ['.pdf', '.txt', '.md', '.docx'];
 
 function fileIcon(name: string) {
@@ -72,7 +73,11 @@ function toNodes(root: string, virtualRoot: string, entries: FileEntry[]): FileN
   }));
 }
 
-export default function FilePanel() {
+export default function FilePanel({
+  onPreview,
+}: {
+  onPreview?: (file: PreviewFile) => void;
+}) {
   const [treeData, setTreeData] = useState<FileNode[]>([]);
   const [treeKey, setTreeKey] = useState(0);
   const [empty, setEmpty] = useState(false);
@@ -156,12 +161,25 @@ export default function FilePanel() {
     );
     const tip = n.isDir
       ? n.virtualPath
-      : `${n.virtualPath} · ${formatBytes(n.size ?? 0)}`;
+      : `${n.virtualPath} · ${formatBytes(n.size ?? 0)}${onPreview ? ' · 点击预览' : ''}`;
+    const previewable = !n.isDir && !!onPreview;
     return (
       <span className="file-node">
         {icon}
         <Tooltip title={tip} mouseEnterDelay={0.5}>
-          <span className={`file-node-name${isRoot ? ' root' : ''}`}>{n.title as string}</span>
+          <span
+            className={`file-node-name${isRoot ? ' root' : ''}${previewable ? ' previewable' : ''}`}
+            onClick={
+              previewable
+                ? (e) => {
+                    e.stopPropagation();
+                    onPreview({ root: n.root, path: n.path, name: n.title as string });
+                  }
+                : undefined
+            }
+          >
+            {n.title as string}
+          </span>
         </Tooltip>
         <span className="file-node-actions">
           <Tooltip title="复制名称">
@@ -260,7 +278,9 @@ export default function FilePanel() {
           />
         )}
       </div>
-      <div className="file-panel-footer">悬停可复制名称与路径 · 支持下载与删除</div>
+      <div className="file-panel-footer">
+        {onPreview ? '点击文件名预览 · ' : ''}悬停可复制名称与路径 · 支持下载与删除
+      </div>
     </div>
   );
 }

@@ -24,6 +24,7 @@ import { Alert, Avatar, Button, Drawer, Flex, Select, Spin, Tag, Tooltip, Upload
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import BlocksRenderer from '../../components/chat/BlocksRenderer';
 import FilePanel from '../../components/chat/FilePanel';
+import FilePreviewDrawer, { type PreviewFile } from '../../components/chat/FilePreviewDrawer';
 import { api } from '../../api/client';
 import type { Message, PermissionMode, UploadedFile } from '../../api/types';
 import { useChat } from '../../stores/chat';
@@ -203,6 +204,7 @@ export default function ChatPage() {
   attachmentsRef.current = attachments;
   const [uploadingCount, setUploadingCount] = useState(0);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
   const narrow = useMediaQuery(NARROW_QUERY);
   const listRef = useRef<BubbleListRef>(null);
   const senderRef = useRef<SenderRef>(null);
@@ -310,6 +312,12 @@ export default function ChatPage() {
     }
   };
 
+  // 窄屏下文件列表本身在抽屉里，预览时先收起它避免双层抽屉叠加。
+  const openPreview = (file: PreviewFile) => {
+    setPreviewFile(file);
+    if (narrow) setFilesOpen(false);
+  };
+
   const handleSend = async (text: string) => {
     if (!text.trim() || busy) return;
     if (uploadingCount > 0) {
@@ -384,7 +392,7 @@ export default function ChatPage() {
 
   return (
     <div className="chat-page">
-      {!narrow && <FilePanel />}
+      {!narrow && <FilePanel onPreview={openPreview} />}
       <div className="chat-main">
         <div className="chat-header">
           <span className="chat-header-title">{active?.title ?? '新对话'}</span>
@@ -617,9 +625,10 @@ export default function ChatPage() {
           closable={false}
           styles={{ body: { padding: 0 } }}
         >
-          <FilePanel />
+          <FilePanel onPreview={openPreview} />
         </Drawer>
       )}
+      <FilePreviewDrawer file={previewFile} onClose={() => setPreviewFile(null)} />
     </div>
   );
 }

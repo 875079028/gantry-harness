@@ -313,6 +313,52 @@ body {
   color: #c0c4cc;
 }
 
+/* ---------- file preview drawer ---------- */
+
+.file-preview-drawer .ant-drawer-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.file-preview-title {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.file-preview-status {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.file-preview-image {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.file-preview-pdf {
+  flex: 1;
+  width: 100%;
+  border: none;
+}
+
+.file-preview-text {
+  margin: 0;
+  padding: 12px 14px;
+  background: #f8f9fb;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .file-node {
   display: inline-flex;
   align-items: center;
@@ -333,6 +379,14 @@ body {
 .file-node-name.root {
   font-weight: 600;
   color: #111827;
+}
+
+.file-node-name.previewable {
+  cursor: pointer;
+}
+
+.file-node-name.previewable:hover {
+  color: #4f46e5;
 }
 
 .file-node-actions {
