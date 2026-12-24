@@ -1,7 +1,7 @@
 <div align="center">
   <img src="frontend/logo.png" alt="Gantry" width="120" />
   <h1>Gantry Harness</h1>
-  <h2>企业级功能完善轻量级Harness平台</h2>
+  <h2>企业级功能完善轻量Harness平台</h2>
   设计优雅 · 架构清晰 · 轻量极简· 理念超前 · 非AI速成
 </div>
 
