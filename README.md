@@ -2,6 +2,7 @@
   <img src="frontend/logo.png" alt="Gantry" width="120" />
   <h1>Gantry Harness</h1>
   <h2>企业级功能完善轻量级Harness平台</h2>
+  架构优雅 · 轻量极简 · 非AI速成
 </div>
 
 -   :two_men_holding_hands: 多用户隔离的流式对话（思考/工具调用/规划/人工审批全状态展示）
