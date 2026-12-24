@@ -59,6 +59,9 @@ function kindOf(name: string): Kind {
   if (ext === '.md' || ext === '.markdown') return 'markdown';
   if (CODE_LANGS[ext]) return 'code';
   if (TEXT_EXTS.includes(ext)) return 'text';
+  // 无扩展名（Dockerfile、LICENSE）与点文件（.env、.gitignore）多为纯文本；
+  // 二进制内容由加载后的空字节检测兜底。
+  if (ext === '' || ext === name.toLowerCase()) return 'text';
   return 'unsupported';
 }
 
@@ -66,6 +69,7 @@ interface PreviewContent {
   url?: string;
   text?: string;
   tooLarge?: boolean;
+  binary?: boolean;
 }
 
 export default function FilePreviewDrawer({
@@ -103,7 +107,10 @@ export default function FilePreviewDrawer({
         if (blob.size > MAX_TEXT_SIZE) {
           setContent({ tooLarge: true });
         } else {
-          setContent({ text: await blob.text() });
+          const text = await blob.text();
+          if (cancelled) return;
+          // 含空字节说明是二进制，不能当文本渲染。
+          setContent(text.includes('\0') ? { binary: true } : { text });
         }
       }
     })()
@@ -139,7 +146,7 @@ export default function FilePreviewDrawer({
     if (error) {
       return <Alert type="error" showIcon message="预览加载失败" description={error} />;
     }
-    if (kind === 'unsupported' || content.tooLarge) {
+    if (kind === 'unsupported' || content.tooLarge || content.binary) {
       return (
         <div className="file-preview-status">
           <Empty

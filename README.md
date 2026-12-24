@@ -2,17 +2,18 @@
   <img src="frontend/logo.png" alt="Gantry" width="120" />
   <h1>Gantry Harness</h1>
   <h2>企业级功能完善轻量级Harness平台</h2>
-  架构优雅 · 轻量极简 · 非AI速成
+  设计优雅· 架构清晰 · 轻量极简· 理念超前 · 非AI速成
 </div>
 
--   :two_men_holding_hands: 多用户隔离的流式对话（思考/工具调用/规划/人工审批全状态展示）
+
+-  :two_men_holding_hands: 多用户隔离的流式对话（思考/工具调用/规划/人工审批全状态展示）
 -  :fireworks: 多模态文件上传（图片直接视觉理解、文档自动提取注入）
 -  :date: 跨会话长期记忆
 -  :lock: 沙箱隔离执行（每用户独立容器，不可用时自动回退本机执行）
 -  :octopus: Skill（zip 安装）与 MCP 服务管理
 -  :closed_book: 大模型与 Embedding 模型配置管理。
 -  :books: 知识库 / 定时任务菜单已预留，后续版本实现。
--   :sailboat: 子agent，上下文不爆炸。
+-  :sailboat: 子agent，上下文不爆炸。
 
 ![图片说明](docs/demo.png)
 ![图片说明](docs/demo2.png)
@@ -45,7 +46,7 @@
 - 其他用户通过登录页注册（普通成员）；管理员可在「设置 → 系统设置」关闭注册。演示模式下注册强制关闭且不可开启。
 
 ## 更新计划
-1. 专家团员工
+1. 群聊专家团员工
 2. 多消息通知通道
 3. 内置知识库模型 
 

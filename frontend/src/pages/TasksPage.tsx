@@ -145,13 +145,15 @@ export default function TasksPage() {
         <Row gutter={[16, 16]}>
           {tasks.map((task) => {
             const run = task.last_run_status ? RUN_STATUS[task.last_run_status] : null;
+            // 一次性任务触发后后端会置 enabled=false，这是「已执行」而非用户暂停。
+            const onceDone = task.run_once && !task.enabled && !!task.last_run_at;
             return (
               <Col key={task.id} xs={24} sm={12} lg={8} xl={6}>
                 <Card loading={loading} style={{ height: '100%' }} styles={{ body: { padding: 16 } }}>
                   <Flex align="center" gap={8}>
                     <ClockCircleOutlined style={{ color: '#4f46e5', fontSize: 16 }} />
                     <span style={{ fontWeight: 600 }}>{task.name}</span>
-                    {!task.enabled && <Tag>已暂停</Tag>}
+                    {!task.enabled && (onceDone ? <Tag>已执行</Tag> : <Tag>已暂停</Tag>)}
                     {task.run_once && <Tag color="blue">一次性</Tag>}
                   </Flex>
                   <div style={{ margin: '10px 0 2px', fontSize: 13 }}>
@@ -163,27 +165,34 @@ export default function TasksPage() {
                     )}
                   </div>
                   <div style={{ color: '#9ca3af', fontSize: 12 }}>
-                    {task.enabled && task.next_run_at
-                      ? `下次：${dayjs(task.next_run_at).format('MM-DD HH:mm')}`
-                      : '已暂停，不再触发'}
+                    {onceDone
+                      ? '一次性任务已执行，不再触发'
+                      : task.enabled && task.next_run_at
+                        ? `下次：${dayjs(task.next_run_at).format('MM-DD HH:mm')}`
+                        : '已暂停，不再触发'}
                   </div>
-                  <p
-                    onClick={() => openEdit(task)}
-                    style={{
-                      color: '#6b7280',
-                      fontSize: 12.5,
-                      minHeight: 40,
-                      margin: '10px 0',
-                      cursor: 'pointer',
-                      display: '-webkit-box',
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: 'vertical',
-                      overflow: 'hidden',
-                    }}
-                    title={task.prompt}
+                  <Tooltip
+                    title={task.prompt.length > 500 ? `${task.prompt.slice(0, 500)}…` : task.prompt}
+                    mouseEnterDelay={0.5}
+                    overlayStyle={{ maxWidth: 480 }}
                   >
-                    {task.prompt}
-                  </p>
+                    <p
+                      onClick={() => openEdit(task)}
+                      style={{
+                        color: '#6b7280',
+                        fontSize: 12.5,
+                        minHeight: 40,
+                        margin: '10px 0',
+                        cursor: 'pointer',
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {task.prompt}
+                    </p>
+                  </Tooltip>
                   <Flex justify="space-between" align="center">
                     <span style={{ color: '#c0c4cc', fontSize: 12 }}>
                       {task.last_run_at ? (
@@ -251,8 +260,11 @@ export default function TasksPage() {
           <Form.Item
             name="cron"
             label="执行规则（5 段 cron，服务器本地时区）"
-            rules={[{ required: true, message: '请输入 cron 表达式' }]}
-            extra="如 0 9 * * * 表示每天 09:00；*/30 * * * * 表示每 30 分钟"
+            rules={[
+              { required: true, message: '请输入 cron 表达式' },
+              { pattern: /^\s*\S+(\s+\S+){4}\s*$/, message: '须为 5 段 cron 表达式' },
+            ]}
+            extra="如 0 9 * * * 表示每天 09:00；0 */2 * * * 表示每 2 小时（最小间隔 1 小时）"
           >
             <Input maxLength={64} placeholder="0 9 * * *" style={{ fontFamily: 'monospace' }} />
           </Form.Item>

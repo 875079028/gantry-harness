@@ -395,7 +395,9 @@ export default function ChatPage() {
       {!narrow && <FilePanel onPreview={openPreview} />}
       <div className="chat-main">
         <div className="chat-header">
-          <span className="chat-header-title">{active?.title ?? '新对话'}</span>
+          <Tooltip title={active?.title ?? '新对话'} mouseEnterDelay={0.5}>
+            <span className="chat-header-title">{active?.title ?? '新对话'}</span>
+          </Tooltip>
           <Flex align="center" gap={10}>
             {runStatus === 'running' && <Tag color="processing">回答中</Tag>}
             {runStatus === 'waiting_user' && <Tag color="warning">等待你的处理</Tag>}

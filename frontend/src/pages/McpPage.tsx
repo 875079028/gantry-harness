@@ -55,6 +55,12 @@ const TRANSPORT_COLOR: Record<McpTransport, string> = {
   streamable_http: 'purple',
 };
 
+// 卡片/抽屉标题的短标签：枚举原名 streamable_http 太长，挤占名称空间。
+const TRANSPORT_SHORT: Record<McpTransport, string> = {
+  sse: 'SSE',
+  streamable_http: 'HTTP',
+};
+
 interface McpFormValues {
   name: string;
   transport: McpTransport;
@@ -65,11 +71,16 @@ interface McpFormValues {
 
 function parseJsonField(raw: string | undefined, label: string): Record<string, string> {
   if (!raw?.trim()) return {};
-  const parsed = JSON.parse(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`${label} 不是合法 JSON`);
+  }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new Error(`${label} 必须是 JSON 对象`);
   }
-  return parsed;
+  return parsed as Record<string, string>;
 }
 
 interface ParamRow {
@@ -359,7 +370,7 @@ export default function McpPage() {
                 <Flex align="center" gap={8}>
                   <ApiOutlined style={{ color: '#4f46e5', fontSize: 16 }} />
                   <span style={{ fontWeight: 600 }}>{server.name}</span>
-                  <Tag color={TRANSPORT_COLOR[server.transport]}>{server.transport}</Tag>
+                  <Tag color={TRANSPORT_COLOR[server.transport]}>{TRANSPORT_SHORT[server.transport]}</Tag>
                 </Flex>
                 <Tooltip title={server.config_json.url}>
                   <p
@@ -420,7 +431,7 @@ export default function McpPage() {
             <Flex align="center" gap={8}>
               <ApiOutlined style={{ color: '#4f46e5' }} />
               <span>{detail.name}</span>
-              <Tag color={TRANSPORT_COLOR[detail.transport]}>{detail.transport}</Tag>
+              <Tag color={TRANSPORT_COLOR[detail.transport]}>{TRANSPORT_SHORT[detail.transport]}</Tag>
             </Flex>
           )
         }
