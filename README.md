@@ -19,7 +19,9 @@
 ![图片说明](docs/demo.png)
 ![图片说明](docs/demo2.png)
 
-### 底层入门原理：https://gitee.com/ai-agents/minimal-harness.git
+## 底层入门原理
+
+https://gitee.com/ai-agents/minimal-harness.git
 
 ## 部署资源
 
