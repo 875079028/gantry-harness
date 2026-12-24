@@ -158,13 +158,13 @@ const InterruptCard = memo(function InterruptCard({
   block: Extract<Block, { type: 'interrupt' }>;
 }) {
   const resumeInterrupt = useChat((s) => s.resumeInterrupt);
+  const isQuestion = block.kind === 'user_input';
   // Structured questions (one input each); old blocks fall back to the prompt text.
-  const questions =
-    block.kind === 'user_input'
-      ? block.questions?.length
-        ? block.questions
-        : [block.prompt ?? '']
-      : [];
+  const questions = isQuestion
+    ? block.questions?.length
+      ? block.questions
+      : [block.prompt ?? '']
+    : [];
   const [answers, setAnswers] = useState<string[]>(() => questions.map(() => ''));
   const [editOpen, setEditOpen] = useState(false);
   const [editJson, setEditJson] = useState('');
@@ -192,12 +192,47 @@ const InterruptCard = memo(function InterruptCard({
     expired: '已失效（服务重启）',
   };
 
+  // 问题清单：待回答时每题下挂一个输入框，已处理时只回显问题文本。
+  const questionList = (
+    <>
+      {questions.map((q, i) => (
+        <div key={i} className="interrupt-question">
+          <div className="interrupt-question-text">
+            {questions.length > 1 && <span className="interrupt-q-index">{i + 1}</span>}
+            <span>{q}</span>
+          </div>
+          {!block.resolved && (
+            <Input.TextArea
+              value={answers[i] ?? ''}
+              onChange={(e) =>
+                setAnswers((prev) =>
+                  questions.map((_, j) => (j === i ? e.target.value : (prev[j] ?? ''))),
+                )
+              }
+              placeholder="输入你的回答…"
+              autoSize={{ minRows: 1, maxRows: 4 }}
+            />
+          )}
+        </div>
+      ))}
+    </>
+  );
+
   return (
-    <div className={`block-interrupt${block.resolved ? ' resolved' : ''}`}>
-      <div className="block-interrupt-title">
-        {block.kind === 'user_input' ? <QuestionCircleOutlined /> : <SafetyOutlined />}
-        {block.kind === 'user_input' ? '助手向你提问' : '操作审批'}
-        {block.resolved && (
+    // 提问用 info（主题 colorInfo 即品牌靛蓝），审批用 warning（琥珀警示），
+    // 语义一眼可辨；底色/边框色全部取自主题 token。图标内联进标题行，
+    // 让图标、标题与下方问题文本共用同一左缘（Alert 自带图标列会缩进正文）。
+    <Alert
+      className={`block-interrupt${block.resolved ? ' resolved' : ''}`}
+      type={isQuestion ? 'info' : 'warning'}
+      message={
+        <span className="interrupt-title">
+          {isQuestion ? <QuestionCircleOutlined /> : <SafetyOutlined />}
+          {isQuestion ? '助手向你提问' : '操作审批'}
+        </span>
+      }
+      action={
+        block.resolved ? (
           <Tag
             color={
               block.decision === 'reject'
@@ -206,51 +241,24 @@ const InterruptCard = memo(function InterruptCard({
                   ? 'default'
                   : 'green'
             }
+            style={{ marginInlineEnd: 0 }}
           >
             {decisionLabel[block.decision ?? ''] ?? block.decision}
           </Tag>
-        )}
-      </div>
-
-      {block.kind === 'user_input' ? (
-        <>
-          {block.resolved ? (
-            <>
-              {questions.map((q, i) => (
-                <div
-                  key={i}
-                  style={{ fontSize: 13.5, marginBottom: 4, whiteSpace: 'pre-wrap' }}
-                >
-                  {questions.length > 1 ? `${i + 1}. ${q}` : q}
+        ) : undefined
+      }
+      description={
+        isQuestion ? (
+          <>
+            {questionList}
+            {block.resolved ? (
+              block.answer && (
+                <div className="interrupt-answer">
+                  <span className="interrupt-answer-label">你的回答</span>
+                  {block.answer}
                 </div>
-              ))}
-              {block.answer && (
-                <div
-                  style={{ fontSize: 13, color: '#6b7280', whiteSpace: 'pre-wrap', marginTop: 6 }}
-                >
-                  你的回答：{block.answer}
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              {questions.map((q, i) => (
-                <div key={i} style={{ marginBottom: 10 }}>
-                  <div style={{ fontSize: 13.5, marginBottom: 6, whiteSpace: 'pre-wrap' }}>
-                    {questions.length > 1 ? `${i + 1}. ${q}` : q}
-                  </div>
-                  <Input.TextArea
-                    value={answers[i] ?? ''}
-                    onChange={(e) =>
-                      setAnswers((prev) =>
-                        questions.map((_, j) => (j === i ? e.target.value : (prev[j] ?? ''))),
-                      )
-                    }
-                    placeholder="输入你的回答…"
-                    autoSize={{ minRows: 1, maxRows: 4 }}
-                  />
-                </div>
-              ))}
+              )
+            ) : (
               <Flex justify="flex-end">
                 <Button
                   type="primary"
@@ -270,78 +278,66 @@ const InterruptCard = memo(function InterruptCard({
                   回答
                 </Button>
               </Flex>
-            </>
-          )}
-        </>
-      ) : (
-        <>
-          {(block.requests ?? []).map((req, i) => (
-            <div key={i} style={{ marginBottom: 8 }}>
-              <div style={{ fontSize: 13 }}>
-                请求执行 <b style={{ fontFamily: 'monospace' }}>{req.tool_name}</b>
-                {req.description ? `：${req.description}` : ''}
+            )}
+          </>
+        ) : (
+          <>
+            {(block.requests ?? []).map((req, i) => (
+              <div key={i} className="interrupt-request">
+                <div className="interrupt-request-line">
+                  <span>请求执行</span>
+                  <Tag className="interrupt-tool-name">{req.tool_name}</Tag>
+                  {req.description && (
+                    <span className="interrupt-request-desc">{req.description}</span>
+                  )}
+                </div>
+                <pre className="interrupt-args">{JSON.stringify(req.args, null, 2)}</pre>
               </div>
-              <pre
-                style={{
-                  background: '#fff',
-                  border: '1px solid #f3f4f6',
-                  borderRadius: 8,
-                  padding: '6px 10px',
-                  fontSize: 12,
-                  maxHeight: 160,
-                  overflow: 'auto',
-                  margin: '6px 0 0',
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-all',
-                }}
-              >
-                {JSON.stringify(req.args, null, 2)}
-              </pre>
-            </div>
-          ))}
-          {!block.resolved && (
-            <Flex gap={8} style={{ marginTop: 10 }}>
-              <Button type="primary" loading={submitting} onClick={() => act('approve')}>
-                批准
-              </Button>
-              <Button danger loading={submitting} onClick={() => act('reject')}>
-                拒绝
-              </Button>
-              <Button
-                loading={submitting}
-                onClick={() => {
-                  setEditJson(JSON.stringify(block.requests?.[0]?.args ?? {}, null, 2));
-                  setEditOpen(true);
-                }}
-              >
-                修改参数
-              </Button>
-            </Flex>
-          )}
-          <Modal
-            title="修改工具参数"
-            open={editOpen}
-            onCancel={() => setEditOpen(false)}
-            onOk={() => {
-              try {
-                const args = JSON.parse(editJson);
-                setEditOpen(false);
-                void act('edit', { edited_args: args });
-              } catch {
-                message.error('参数不是合法 JSON');
-              }
-            }}
-          >
-            <Input.TextArea
-              value={editJson}
-              onChange={(e) => setEditJson(e.target.value)}
-              rows={10}
-              style={{ fontFamily: 'monospace', fontSize: 12 }}
-            />
-          </Modal>
-        </>
-      )}
-    </div>
+            ))}
+            {!block.resolved && (
+              <Flex gap={8} className="interrupt-actions">
+                <Button type="primary" loading={submitting} onClick={() => act('approve')}>
+                  批准
+                </Button>
+                <Button danger loading={submitting} onClick={() => act('reject')}>
+                  拒绝
+                </Button>
+                <Button
+                  loading={submitting}
+                  onClick={() => {
+                    setEditJson(JSON.stringify(block.requests?.[0]?.args ?? {}, null, 2));
+                    setEditOpen(true);
+                  }}
+                >
+                  修改参数
+                </Button>
+              </Flex>
+            )}
+            <Modal
+              title="修改工具参数"
+              open={editOpen}
+              onCancel={() => setEditOpen(false)}
+              onOk={() => {
+                try {
+                  const args = JSON.parse(editJson);
+                  setEditOpen(false);
+                  void act('edit', { edited_args: args });
+                } catch {
+                  message.error('参数不是合法 JSON');
+                }
+              }}
+            >
+              <Input.TextArea
+                value={editJson}
+                onChange={(e) => setEditJson(e.target.value)}
+                rows={10}
+                style={{ fontFamily: 'monospace', fontSize: 12 }}
+              />
+            </Modal>
+          </>
+        )
+      }
+    />
   );
 });
 

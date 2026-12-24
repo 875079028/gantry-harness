@@ -629,32 +629,147 @@ body {
   text-decoration: line-through;
 }
 
+/* ---------- 提问 / 审批卡片（antd Alert 容器） ---------- */
+
+/* 提问走 info（主题 colorInfo 即品牌靛蓝，底/边色由 token 派生），
+   审批走 warning（琥珀警示），与菜单选中色、notice 提示条同一套色板。
+   选择器带上 .ant-alert 以稳定压过 cssinjs 的默认样式。 */
 .block-interrupt {
   margin-bottom: 10px;
-  border: 1px solid #fde68a;
-  background: #fffbeb;
-  border-radius: 10px;
-  padding: 12px 14px;
   overflow-wrap: anywhere;
 }
 
-.block-interrupt.resolved {
-  border-color: #e5e7eb;
-  background: #f9fafb;
+/* Alert 默认带描述时内边距偏大（16/24px），压紧到与消息列一致的密度。 */
+.block-interrupt.ant-alert-with-description {
+  padding: 12px 14px;
 }
 
-.block-interrupt-title {
-  font-size: 13px;
+.block-interrupt.ant-alert .ant-alert-message {
+  font-size: 13.5px;
   font-weight: 600;
-  color: #92400e;
-  display: flex;
+}
+
+/* 提问卡片标题：品牌靛蓝深色。 */
+.block-interrupt.ant-alert-info .ant-alert-message {
+  color: #4338ca;
+}
+
+/* 审批卡片标题：琥珀深色。 */
+.block-interrupt.ant-alert-warning .ant-alert-message {
+  color: #ad6800;
+}
+
+/* 已处理：褪成中性灰并压低图标/标题，退出视觉焦点。 */
+.block-interrupt.ant-alert.resolved {
+  background: #f9fafb;
+  border-color: #e5e7eb;
+}
+
+.block-interrupt.ant-alert.resolved .ant-alert-message {
+  color: #6b7280;
+}
+
+/* 标题行：图标内联（继承标题色），图标、标题与下方问题文本共用同一左缘。 */
+.interrupt-title {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 8px;
 }
 
-.block-interrupt.resolved .block-interrupt-title {
+.interrupt-title .anticon {
+  font-size: 15px;
+}
+
+.interrupt-question {
+  margin-bottom: 10px;
+}
+
+/* 已处理卡片只回显问题文本，行距压紧。 */
+.block-interrupt.resolved .interrupt-question {
+  margin-bottom: 2px;
+}
+
+.interrupt-question-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: #374151;
+  white-space: pre-wrap;
+}
+
+/* 题号胶囊：靛蓝浅底，与提问卡片同色系。 */
+.interrupt-q-index {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #e0e7ff;
+  color: #4338ca;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* 已处理卡片的回答回显：白底引用块。 */
+.interrupt-answer {
+  margin-top: 6px;
+  padding: 6px 10px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #374151;
+  white-space: pre-wrap;
+}
+
+.interrupt-answer-label {
+  margin-right: 8px;
+  color: #9ca3af;
+}
+
+/* 审批请求行：工具名用 Tag 展示，说明文字退为次要色。 */
+.interrupt-request {
+  margin-bottom: 10px;
+}
+
+.interrupt-request-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.interrupt-tool-name {
+  margin-inline-end: 0;
+  font-family: 'SFMono-Regular', Consolas, monospace;
+}
+
+.interrupt-request-desc {
   color: #6b7280;
+}
+
+.interrupt-args {
+  background: #fff;
+  border: 1px solid #f0f0f2;
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin: 6px 0 0;
+  font-size: 12px;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.interrupt-actions {
+  margin-top: 10px;
 }
 
 /* ---------- markdown ---------- */
