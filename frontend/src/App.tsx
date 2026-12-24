@@ -3,9 +3,9 @@ import { useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import AppLayout from './components/AppLayout';
 import ChatPage from './pages/chat/ChatPage';
+import KnowledgePage from './pages/KnowledgePage';
 import LoginPage from './pages/LoginPage';
 import McpPage from './pages/McpPage';
-import PlaceholderPage from './pages/PlaceholderPage';
 import SettingsPage from './pages/SettingsPage';
 import SkillsPage from './pages/SkillsPage';
 import TasksPage from './pages/TasksPage';
@@ -54,10 +54,7 @@ export default function App() {
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/skills" element={<SkillsPage />} />
         <Route path="/mcp" element={<McpPage />} />
-        <Route
-          path="/knowledge"
-          element={<PlaceholderPage title="知识库" description="上传文档构建私有知识库，Agent 检索增强回答。" />}
-        />
+        <Route path="/knowledge" element={<KnowledgePage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
