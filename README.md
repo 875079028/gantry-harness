@@ -46,48 +46,7 @@
 ## 更新计划
 1. 专家团员工
 2. 多消息通知通道
-3. 内置知识库模型
-
-## 技术栈
-
-| 层 | 技术 |
-|---|---|
-| 后端框架 | Python 3.13 + FastAPI + Uvicorn |
-| Agent | deepagents（LangChain / LangGraph runtime） |
-| 模型接入 | OpenAI 兼容协议（langchain-openai，base_url + api_key） |
-| 数据库 | SQLite（WAL 模式）+ SQLAlchemy 2 async（aiosqlite）+ Alembic 迁移 |
-| 会话状态 | LangGraph AsyncSqliteSaver（checkpoints.db） |
-| 长期记忆 | LangGraph AsyncSqliteStore（memory.db），按用户 namespace 隔离 |
-| 认证 | JWT 双 token（PyJWT）+ Argon2 密码哈希，API key 用 Fernet 加密落库 |
-| 流式 | SSE（后端 astream_events → 自定义事件协议） |
-| 前端 | React 18 + TypeScript + Vite |
-| UI | Ant Design 5 + Ant Design X（AI 对话组件）+ Zustand |
-| SSE 客户端 | @microsoft/fetch-event-source（支持 Authorization header） |
-
-## 目录结构
-
-```
-gantry/
-├── backend/
-│   ├── app/
-│   │   ├── api/        # auth / model_configs / conversations / settings 路由
-│   │   ├── agent/      # AgentFactory / RunManager / EventTranslator / tools
-│   │   ├── core/       # 配置 / JWT / Fernet / 依赖注入
-│   │   ├── models/     # SQLAlchemy 模型
-│   │   ├── schemas/    # Pydantic 模型
-│   │   └── main.py
-│   ├── alembic/        # 数据库迁移
-│   ├── sandbox/        # 沙箱镜像 Dockerfile（首次使用自动构建）
-│   ├── requirements.txt
-│   └── data/           # 运行时生成：app.db / checkpoints.db / memory.db / workspace/
-└── frontend/
-    └── src/
-        ├── api/        # REST 客户端 + SSE
-        ├── stores/     # Zustand（auth / chat）
-        ├── pages/      # 登录 / 对话 / 设置 / 占位页
-        └── components/ # 布局 + 聊天 blocks 渲染器
-```
-
+3. 内置知识库模型 
 
 ## 后端安装与运行
 
