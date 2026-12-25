@@ -19,6 +19,7 @@ from app.api import (
     auth,
     conversations,
     files,
+    knowledge,
     mcp_servers,
     model_configs,
     scheduled_tasks,
@@ -155,6 +156,7 @@ app.include_router(uploads.router, prefix="/api")
 app.include_router(skills.router, prefix="/api")
 app.include_router(mcp_servers.router, prefix="/api")
 app.include_router(scheduled_tasks.router, prefix="/api")
+app.include_router(knowledge.router, prefix="/api")
 app.include_router(files.router, prefix="/api")
 
 

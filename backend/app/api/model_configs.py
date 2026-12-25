@@ -9,6 +9,7 @@ from app.core.deps import get_current_user, require_admin
 from app.db import get_db
 from app.models import Conversation, ModelConfig, User
 from app.schemas import (
+    LocalModelOut,
     ModelConfigCreate,
     ModelConfigOut,
     ModelConfigUpdate,
@@ -57,6 +58,16 @@ async def list_providers(_: User = Depends(get_current_user)):
             id=p["id"], label=p["label"], thinking_supported=p["thinking"] is not None
         )
         for p in PROVIDERS
+    ]
+
+
+@router.get("/local-models", response_model=list[LocalModelOut])
+async def list_local_models(_: User = Depends(get_current_user)):
+    from app.services.local_embeddings import LOCAL_MODELS
+
+    return [
+        LocalModelOut(id=m.id, label=m.label, dim=m.dim, max_length=m.max_length)
+        for m in LOCAL_MODELS
     ]
 
 

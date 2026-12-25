@@ -17,7 +17,7 @@ export interface TokenPair {
 
 export interface ModelConfig {
   id: number;
-  kind: 'chat' | 'embedding';
+  kind: 'chat' | 'embedding' | 'image';
   name: string;
   base_url: string;
   api_key_masked: string;
@@ -38,6 +38,13 @@ export interface ModelProvider {
   id: string;
   label: string;
   thinking_supported: boolean;
+}
+
+export interface LocalModelInfo {
+  id: string;
+  label: string;
+  dim: number;
+  max_length: number;
 }
 
 export interface ModelTestResult {
@@ -308,4 +315,46 @@ export type SSEEnvelope = SSEEvent & { run_id: number; seq: number; ts: number }
 export interface UsageStats {
   memory: { total: number; used: number; percent: number };
   disk: { total: number; used: number; percent: number };
+}
+
+// ---------- knowledge bases ----------
+
+export type KnowledgeDocStatus = 'pending' | 'indexing' | 'done' | 'error';
+
+export interface KnowledgeDoc {
+  id: string;
+  name: string;
+  size: number;
+  chunks: number;
+  status: KnowledgeDocStatus;
+  error: string | null;
+  created_at: string;
+}
+
+export interface KnowledgeBase {
+  id: string;
+  name: string;
+  description: string;
+  doc_count: number;
+  chunk_count: number;
+  embedding_model: string;
+  needs_reindex: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeBaseDetail extends KnowledgeBase {
+  documents: KnowledgeDoc[];
+}
+
+export interface KnowledgeSearchHit {
+  base: string;
+  document: string;
+  text: string;
+  score: number;
+}
+
+export interface KnowledgeSearchResult {
+  hits: KnowledgeSearchHit[];
+  notes: string[];
 }

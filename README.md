@@ -56,7 +56,6 @@ https://gitee.com/ai-agents/minimal-harness.git
 ## 更新计划
 1. 群聊专家团员工
 2. 多消息通知通道
-3. 内置知识库模型 
 
 ## 后端安装与运行
 

@@ -74,6 +74,12 @@ PROVIDERS: list[dict[str, Any]] = [
         "label": "其他（OpenAI 兼容）",
         "thinking": None,
     },
+    {
+        # Embedding-only: runs a vendored ONNX encoder in-process, no API.
+        "id": "local",
+        "label": "本地 ONNX",
+        "thinking": None,
+    },
 ]
 
 _BY_ID = {p["id"]: p for p in PROVIDERS}

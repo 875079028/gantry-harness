@@ -9,6 +9,7 @@ Global capabilities (admin-managed):
 - enabled MCP servers contribute tools via langchain-mcp-adapters
 """
 
+import asyncio
 import platform
 from collections import OrderedDict
 from datetime import datetime
@@ -32,10 +33,11 @@ from langchain_core.messages import SystemMessage
 
 from app.agent.chat_model import ChatOpenAICompat
 from app.agent.sandbox import DockerSandbox, ensure_sandbox_ready
-from app.agent.tools import ask_user, make_schedule_tool
+from app.agent.tools import ask_user, make_knowledge_tool, make_schedule_tool
 from app.core.config import settings
 from app.core.crypto import decrypt_secret
 from app.models import McpServer, ModelConfig, PermissionMode
+from app.services.knowledge import list_base_metas
 from app.services.mcp import load_enabled_tool_groups
 from app.services.model_providers import merge_model_kwargs, thinking_kwargs
 from app.services.skills import enabled_view_dir
@@ -98,9 +100,38 @@ def _mcp_prompt_section(groups: dict[str, list]) -> str:
     return "\n".join(lines)
 
 
-def _system_prompt(sandboxed: bool, mcp_section: str = "") -> str:
+def _knowledge_prompt_section(metas: list[dict]) -> str:
+    """Describe the knowledge feature so the model never guesses its state.
+
+    Base names are baked in at build time; the knowledge API bumps
+    capabilities on create/rename/delete so cached agents stay accurate.
+    With no bases the tool still exists and answers authoritatively —
+    without this section the model tends to "investigate" stale source
+    copies in the workspace and hallucinate the feature's absence.
+    """
+    if not metas:
+        return (
+            "\n\n平台提供私有知识库功能（search_knowledge 工具），当前用户尚未创建知识库。"
+            "被问及知识库内容或状态时调用该工具获取权威结果，"
+            "不要通过阅读工作区里的源码副本推断平台功能。"
+        )
+    lines = [
+        "\n\n当前用户的私有知识库（问题可能涉及其内容时，先调用 search_knowledge 检索，"
+        "回答时注明检索到的来源文档名；检索无结果则如实告知）："
+    ]
+    for meta in metas:
+        lines.append(f"- {meta['name']}：{meta.get('description') or '无描述'}")
+    return "\n".join(lines)
+
+
+def _system_prompt(
+    sandboxed: bool, mcp_section: str = "", knowledge_section: str = ""
+) -> str:
     shell = _SHELL_SANDBOX if sandboxed else _SHELL_LOCAL
-    return f"{SYSTEM_PROMPT_RULES}\n{shell}\n\n{_RUNTIME_NOTE}{mcp_section}"
+    return (
+        f"{SYSTEM_PROMPT_RULES}\n{shell}\n\n{_RUNTIME_NOTE}"
+        f"{mcp_section}{knowledge_section}"
+    )
 
 
 def _os_description() -> str:
@@ -330,16 +361,25 @@ class AgentFactory:
             },
         )
         mcp_groups = await load_enabled_tool_groups(mcp_servers)
+        # The retrieval tool is always injected: with zero bases it returns
+        # an authoritative "no knowledge base yet" note, so questions about
+        # KB state never fall back to guessing from workspace source copies.
+        kb_metas = await asyncio.to_thread(list_base_metas, user_id)
         tools = [
             ask_user,
             make_schedule_tool(user_id, conversation_id),
+            make_knowledge_tool(user_id),
             *(tool for group in mcp_groups.values() for tool in group),
         ]
         permissions, interrupt_on = _approval_config(permission_mode, security)
         return create_deep_agent(
             model=model,
             tools=tools,
-            system_prompt=_system_prompt(sandboxed, _mcp_prompt_section(mcp_groups)),
+            system_prompt=_system_prompt(
+                sandboxed,
+                _mcp_prompt_section(mcp_groups),
+                _knowledge_prompt_section(kb_metas),
+            ),
             # write_todos is opt-in since deepagents 0.7; the frontend plan
             # blocks and EventTranslator depend on it being present.
             middleware=[

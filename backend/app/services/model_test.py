@@ -30,18 +30,17 @@ async def test_model(config: ModelConfig) -> ModelTestResult:
                 detail=detail,
             )
 
-        from langchain_openai import OpenAIEmbeddings
+        if config.kind == "image":
+            # Reserved kind: config storage only, no generation call yet.
+            return ModelTestResult(
+                ok=False,
+                latency_ms=0,
+                detail="图像生成模型为预留类型，功能尚未开放，暂不支持连通性测试",
+            )
 
-        kwargs = {}
-        if config.embed_dim:
-            kwargs["dimensions"] = config.embed_dim
-        embeddings = OpenAIEmbeddings(
-            base_url=config.base_url,
-            api_key=api_key,
-            model=config.model_name,
-            check_embedding_ctx_length=False,
-            **kwargs,
-        )
+        from app.services.knowledge import make_embeddings
+
+        embeddings = make_embeddings(config)
         vector = await embeddings.aembed_query("ping")
         return ModelTestResult(
             ok=True,

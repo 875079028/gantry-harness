@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 
 from app.db import SessionLocal
 from app.models import ScheduledTask
+from app.services.knowledge import search as knowledge_search
 from app.services.scheduling import is_too_frequent, is_valid_cron, next_run
 
 MAX_TASKS_PER_USER = 20
@@ -149,3 +150,36 @@ def make_schedule_tool(user_id: int, conversation_id: int):
             return f"已更新定时任务 {_task_line(task)}"
 
     return manage_scheduled_task
+
+
+def make_knowledge_tool(user_id: int):
+    """Bind knowledge retrieval to one user.
+
+    Bases are file-backed and read live at call time, so uploading documents
+    never requires an agent rebuild; only base create/rename/delete bumps
+    the factory cache (the prompt lists base names).
+    """
+
+    @tool
+    async def search_knowledge(query: str, knowledge_base: str = "") -> str:
+        """检索当前用户的私有知识库，返回最相关的文档片段及来源。
+        当回答可能依赖用户的私有资料（产品文档、规章制度、技术文档等）时先调用此工具；
+        query 用完整问题或关键词，knowledge_base 可选填知识库名称（缺省检索全部库）。
+        回答时基于返回片段并注明来源文档名；结果不相关时可换措辞再检索一次。"""
+        async with SessionLocal() as db:
+            hits, notes = await knowledge_search(
+                db, user_id, query, kb_name=knowledge_base.strip() or None
+            )
+        lines = list(notes)
+        if hits:
+            lines.append(f"检索到 {len(hits)} 个相关片段（按相关度降序）：")
+            for i, hit in enumerate(hits, 1):
+                lines.append(
+                    f"\n[{i}] 知识库「{hit['base']}」· 文档「{hit['document']}」"
+                    f"· 相关度 {hit['score']}\n{hit['text']}"
+                )
+        elif not notes:
+            lines.append("未检索到相关内容，可换措辞重试或如实告知用户知识库中无此信息")
+        return "\n".join(lines)
+
+    return search_knowledge

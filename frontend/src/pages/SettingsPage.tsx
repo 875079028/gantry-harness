@@ -32,6 +32,7 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type {
+  LocalModelInfo,
   ModelConfig,
   ModelProvider,
   ModelTestResult,
@@ -43,6 +44,17 @@ import { useChat } from '../stores/chat';
 
 const DEFAULT_MAX_INPUT = 1_000_000;
 const DEFAULT_MAX_OUTPUT = 128_000;
+// image 为预留类型：仅配置存储，生成功能尚未开放。
+const KIND_LABEL: Record<string, string> = {
+  chat: '对话',
+  embedding: 'Embedding',
+  image: '图像生成',
+};
+const KIND_COLOR: Record<string, string> = {
+  chat: 'blue',
+  embedding: 'cyan',
+  image: 'magenta',
+};
 const CONTEXT_PRESETS = [8_000, 32_000, 64_000, 128_000, 200_000, 1_000_000];
 const OUTPUT_PRESETS = [4_000, 8_000, 16_000, 32_000, 64_000, 128_000];
 
@@ -76,7 +88,7 @@ function TokenPresets({
 }
 
 interface ConfigFormValues {
-  kind: 'chat' | 'embedding';
+  kind: 'chat' | 'embedding' | 'image';
   name: string;
   base_url: string;
   api_key?: string;
@@ -97,6 +109,7 @@ function ModelConfigTab() {
   const isAdmin = user?.role === 'admin';
   const [configs, setConfigs] = useState<ModelConfig[]>([]);
   const [providers, setProviders] = useState<ModelProvider[]>([]);
+  const [localModels, setLocalModels] = useState<LocalModelInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ModelConfig | null>(null);
@@ -108,6 +121,8 @@ function ModelConfigTab() {
   const maxInput = Form.useWatch('max_input_tokens', form);
   const maxOutput = Form.useWatch('max_output_tokens', form);
   const thinkingSupported = providers.find((p) => p.id === provider)?.thinking_supported ?? false;
+  // 本地 ONNX：仅 embedding 类型可选，模型文件内置于 backend/models/。
+  const isLocal = kind === 'embedding' && provider === 'local';
 
   const refresh = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -121,6 +136,7 @@ function ModelConfigTab() {
   useEffect(() => {
     void refresh();
     api<ModelProvider[]>('/model-configs/providers').then(setProviders).catch(() => undefined);
+    api<LocalModelInfo[]>('/model-configs/local-models').then(setLocalModels).catch(() => undefined);
   }, [refresh]);
 
   const openCreate = () => {
@@ -186,17 +202,21 @@ function ModelConfigTab() {
       const payload = {
         kind: values.kind,
         name: values.name,
-        base_url: values.base_url,
+        base_url: values.provider === 'local' ? 'local' : values.base_url,
         model_name: values.model_name,
         params_json: params,
         embed_dim: values.kind === 'embedding' ? values.embed_dim : null,
         provider: values.provider,
-        input_modalities: values.input_modalities,
-        max_input_tokens: values.max_input_tokens ?? null,
-        max_output_tokens: values.max_output_tokens ?? null,
-        thinking: thinkingSupported ? values.thinking : 'default',
+        input_modalities: values.kind === 'chat' ? values.input_modalities : null,
+        max_input_tokens: values.kind === 'chat' ? (values.max_input_tokens ?? null) : null,
+        max_output_tokens: values.kind === 'chat' ? (values.max_output_tokens ?? null) : null,
+        thinking: values.kind === 'chat' && thinkingSupported ? values.thinking : 'default',
         is_default: values.is_default,
-        ...(values.api_key ? { api_key: values.api_key } : {}),
+        ...(values.api_key
+          ? { api_key: values.api_key }
+          : !editing && values.provider === 'local'
+            ? { api_key: 'local' }
+            : {}),
       };
       if (editing) {
         await api(`/model-configs/${editing.id}`, {
@@ -248,7 +268,7 @@ function ModelConfigTab() {
   const setDefault = async (record: ModelConfig) => {
     try {
       await api(`/model-configs/${record.id}/default`, { method: 'POST' });
-      message.success(`已将 ${record.name} 设为默认${record.kind === 'chat' ? '对话' : ' Embedding'}模型`);
+      message.success(`已将 ${record.name} 设为默认${KIND_LABEL[record.kind] ?? record.kind}模型`);
       // 本地同步默认标记（同类型仅保留一个默认），避免整表刷新闪烁
       setConfigs((list) =>
         list.map((c) => ({
@@ -277,7 +297,7 @@ function ModelConfigTab() {
     <>
       <Flex justify="space-between" style={{ marginBottom: 16 }}>
         <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-          对话模型用于聊天；Embedding 模型用于后续知识库检索。API Key 加密存储。
+          对话模型用于聊天；Embedding 模型用于知识库检索；图像生成模型为预留类型。API Key 加密存储。
         </Typography.Text>
         {isAdmin && (
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
@@ -308,8 +328,9 @@ function ModelConfigTab() {
             title: '类型',
             dataIndex: 'kind',
             width: 110,
-            render: (kind: string) =>
-              kind === 'chat' ? <Tag color="blue">对话</Tag> : <Tag color="cyan">Embedding</Tag>,
+            render: (kind: string) => (
+              <Tag color={KIND_COLOR[kind] ?? 'default'}>{KIND_LABEL[kind] ?? kind}</Tag>
+            ),
           },
           {
             title: '模型',
@@ -337,12 +358,13 @@ function ModelConfigTab() {
             width: isAdmin ? 200 : 60,
             render: (_, record) => (
               <Space size={4}>
-                <Tooltip title="连通性测试">
+                <Tooltip title={record.kind === 'image' ? '预留类型，暂不支持测试' : '连通性测试'}>
                   <Button
                     size="small"
                     type="text"
                     icon={<ExperimentOutlined />}
                     loading={testingId === record.id}
+                    disabled={record.kind === 'image'}
                     onClick={() => void runTest(record)}
                   />
                 </Tooltip>
@@ -403,8 +425,9 @@ function ModelConfigTab() {
                 options={[
                   { value: 'chat', label: '对话模型' },
                   { value: 'embedding', label: 'Embedding 模型' },
+                  { value: 'image', label: '图像生成模型' },
                 ]}
-                onChange={(k: 'chat' | 'embedding') =>
+                onChange={(k: 'chat' | 'embedding' | 'image') =>
                   // 切换类型时重算默认：新类型尚无默认模型则自动勾选。
                   form.setFieldValue(
                     'is_default',
@@ -417,26 +440,65 @@ function ModelConfigTab() {
               <Input placeholder="如：DeepSeek-V3" />
             </Form.Item>
           </Flex>
-          <Form.Item name="base_url" label="Base URL" rules={[{ required: true, message: '请输入 Base URL' }]}>
-            <Input placeholder="https://api.deepseek.com/v1" />
-          </Form.Item>
-          <Flex gap={16}>
+          {kind === 'embedding' && (
             <Form.Item
-              name="api_key"
-              label="API Key"
-              style={{ flex: 1 }}
-              rules={editing ? [] : [{ required: true, message: '请输入 API Key' }]}
+              name="provider"
+              label="运行方式"
+              rules={[{ required: true }]}
+              extra="本地 ONNX 在服务器进程内推理，无需外部 API"
             >
-              <Input.Password
-                placeholder={editing ? '留空保持不变' : 'sk-...'}
-                autoComplete="new-password"
+              <Select
+                options={providers.map((p) => ({ value: p.id, label: p.label }))}
+                onChange={(id) => {
+                  if (id === 'local' && localModels[0]) {
+                    form.setFieldValue('model_name', localModels[0].id);
+                    form.setFieldValue('embed_dim', localModels[0].dim);
+                  }
+                }}
               />
             </Form.Item>
-            <Form.Item name="model_name" label="模型名" rules={[{ required: true, message: '请输入模型名' }]} style={{ flex: 1 }}>
-              <Input placeholder="deepseek-chat / text-embedding-v3" />
+          )}
+          {!isLocal && (
+            <Form.Item name="base_url" label="Base URL" rules={[{ required: true, message: '请输入 Base URL' }]}>
+              <Input placeholder="https://api.deepseek.com/v1" />
+            </Form.Item>
+          )}
+          <Flex gap={16}>
+            {!isLocal && (
+              <Form.Item
+                name="api_key"
+                label="API Key"
+                style={{ flex: 1 }}
+                rules={editing ? [] : [{ required: true, message: '请输入 API Key' }]}
+              >
+                <Input.Password
+                  placeholder={editing ? '留空保持不变' : 'sk-...'}
+                  autoComplete="new-password"
+                />
+              </Form.Item>
+            )}
+            <Form.Item
+              name="model_name"
+              label={isLocal ? '本地模型' : '模型名'}
+              rules={[{ required: true, message: isLocal ? '请选择本地模型' : '请输入模型名' }]}
+              style={{ flex: 1 }}
+            >
+              {isLocal ? (
+                <Select
+                  options={localModels.map((m) => ({ value: m.id, label: m.label }))}
+                  onChange={(id) =>
+                    form.setFieldValue(
+                      'embed_dim',
+                      localModels.find((m) => m.id === id)?.dim,
+                    )
+                  }
+                />
+              ) : (
+                <Input placeholder="deepseek-chat / text-embedding-v3" />
+              )}
             </Form.Item>
           </Flex>
-          {kind !== 'embedding' && (
+          {kind === 'chat' && (
             <>
               <Flex gap={16}>
                 <Form.Item
@@ -447,7 +509,9 @@ function ModelConfigTab() {
                   extra="厂商参数由平台自动注入"
                 >
                   <Select
-                    options={providers.map((p) => ({ value: p.id, label: p.label }))}
+                    options={providers
+                      .filter((p) => p.id !== 'local')
+                      .map((p) => ({ value: p.id, label: p.label }))}
                     onChange={(id) => {
                       const supported = providers.find((p) => p.id === id)?.thinking_supported;
                       if (!supported) form.setFieldValue('thinking', 'default');
@@ -533,15 +597,37 @@ function ModelConfigTab() {
               </Flex>
             </>
           )}
+          {kind === 'image' && (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 14 }}
+              message="图像生成模型为预留类型"
+              description="当前仅保存配置（名称 / Base URL / Key / 模型名），生成功能尚未开放。"
+            />
+          )}
           {kind === 'embedding' && (
             <Form.Item
               name="embed_dim"
               label="向量维度"
               rules={[{ required: true, message: 'Embedding 模型必须填写维度' }]}
-              extra="更换不同维度的 Embedding 模型后，知识库需要重建索引"
+              extra={
+                isLocal
+                  ? '由所选本地模型决定，不可修改'
+                  : '更换不同维度的 Embedding 模型后，知识库需要重建索引'
+              }
             >
-              <InputNumber min={1} style={{ width: '100%' }} placeholder="如 1024 / 1536" />
+              <InputNumber min={1} style={{ width: '100%' }} placeholder="如 1024 / 1536" disabled={isLocal} />
             </Form.Item>
+          )}
+          {isLocal && (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 14 }}
+              message="本地模型文件需内置于项目"
+              description="backend/models/<模型目录>/ 下放置 model.onnx 与 tokenizer.json；缺失时索引与检索会报错提示。"
+            />
           )}
           <Form.Item name="params_json" label="高级参数（JSON，可选，优先于自动注入）">
             <Input.TextArea rows={2} placeholder='{"temperature": 0.7}' style={{ fontFamily: 'monospace' }} />

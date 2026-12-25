@@ -1,0 +1,160 @@
+"""Knowledge base endpoints: per-user RAG storage, ingest and retrieval.
+
+Bases are file-backed (see services.knowledge); app.db is only read to
+resolve the admin-managed default embedding model. Creating / renaming /
+deleting a base bumps the agent factory cache because the search tool and
+its prompt section are baked in at build time.
+"""
+
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.deps import get_current_user
+from app.db import get_db
+from app.models import User
+from app.schemas import (
+    KnowledgeBaseCreate,
+    KnowledgeBaseDetailOut,
+    KnowledgeBaseOut,
+    KnowledgeBaseUpdate,
+    KnowledgeDocOut,
+    KnowledgeSearchRequest,
+    KnowledgeSearchResult,
+)
+from app.services import knowledge as kb
+
+router = APIRouter(prefix="/knowledge", tags=["knowledge"])
+
+
+def _base_out(meta: dict, config, with_docs: bool = False):
+    docs = meta.get("documents", [])
+    data = {
+        "id": meta["id"],
+        "name": meta["name"],
+        "description": meta.get("description", ""),
+        "doc_count": len(docs),
+        "chunk_count": sum(d.get("chunks", 0) for d in docs),
+        "embedding_model": (meta.get("embedding") or {}).get("model_name", ""),
+        "needs_reindex": not kb._identity_matches(meta, config),
+        "created_at": meta["created_at"],
+        "updated_at": meta["updated_at"],
+    }
+    if with_docs:
+        data["documents"] = [KnowledgeDocOut(**d) for d in docs]
+        return KnowledgeBaseDetailOut(**data)
+    return KnowledgeBaseOut(**data)
+
+
+async def _load_meta(user_id: int, kb_id: str) -> dict:
+    kb_dir = kb._kb_dir(user_id, kb_id)
+    meta = kb._read_meta(kb_dir)
+    if meta is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "知识库不存在")
+    # Restart-interrupted indexing jobs leave stale statuses; repair on read.
+    if kb._sweep_interrupted(meta, user_id, kb_id):
+        kb._write_meta(kb_dir, meta)
+    return meta
+
+
+@router.get("", response_model=list[KnowledgeBaseOut])
+async def list_bases(
+    user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
+    config = await kb.get_embedding_config(db)
+    metas = kb.list_base_metas(user.id)
+    for meta in metas:
+        if kb._sweep_interrupted(meta, user.id, meta["id"]):
+            kb._write_meta(kb._kb_dir(user.id, meta["id"]), meta)
+    return [_base_out(m, config) for m in metas]
+
+
+@router.post("", response_model=KnowledgeBaseOut, status_code=201)
+async def create_base(
+    body: KnowledgeBaseCreate,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    meta = await kb.create_base(db, user.id, body.name.strip(), body.description.strip())
+    request.app.state.factory.bump_capabilities()
+    return _base_out(meta, await kb.get_embedding_config(db))
+
+
+@router.get("/{kb_id}", response_model=KnowledgeBaseDetailOut)
+async def get_base(
+    kb_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    meta = await _load_meta(user.id, kb_id)
+    return _base_out(meta, await kb.get_embedding_config(db), with_docs=True)
+
+
+@router.patch("/{kb_id}", response_model=KnowledgeBaseOut)
+async def update_base(
+    kb_id: str,
+    body: KnowledgeBaseUpdate,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    meta = await kb.update_base(
+        db,
+        user.id,
+        kb_id,
+        body.name.strip() if body.name is not None else None,
+        body.description.strip() if body.description is not None else None,
+    )
+    request.app.state.factory.bump_capabilities()
+    return _base_out(meta, await kb.get_embedding_config(db))
+
+
+@router.delete("/{kb_id}", status_code=204)
+async def delete_base(
+    kb_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+):
+    await kb.delete_base(user.id, kb_id)
+    request.app.state.factory.bump_capabilities()
+
+
+@router.post("/{kb_id}/documents", response_model=KnowledgeDocOut, status_code=201)
+async def upload_document(
+    kb_id: str,
+    file: UploadFile,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await kb.add_document(db, user.id, kb_id, file)
+
+
+@router.delete("/{kb_id}/documents/{doc_id}", status_code=204)
+async def delete_document(
+    kb_id: str,
+    doc_id: str,
+    user: User = Depends(get_current_user),
+):
+    await kb.delete_document(user.id, kb_id, doc_id)
+
+
+@router.post("/{kb_id}/reindex", status_code=202)
+async def reindex_base(
+    kb_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await kb.reindex_base(db, user.id, kb_id)
+    return {"status": "indexing"}
+
+
+@router.post("/{kb_id}/search", response_model=KnowledgeSearchResult)
+async def search_base(
+    kb_id: str,
+    body: KnowledgeSearchRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    meta = await _load_meta(user.id, kb_id)
+    hits, notes = await kb.search(db, user.id, body.query, kb_name=meta["name"], k=body.k)
+    return KnowledgeSearchResult(hits=hits, notes=notes)

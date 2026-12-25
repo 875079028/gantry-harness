@@ -29,6 +29,9 @@ class Role:
 
 class ModelKind:
     CHAT = "chat"
+    EMBEDDING = "embedding"
+    # Reserved: config CRUD only, generation feature not implemented yet.
+    IMAGE = "image"
 
 
 class PermissionMode:
@@ -85,7 +88,7 @@ class ModelConfig(Base):
     __tablename__ = "model_configs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    kind: Mapped[str] = mapped_column(String(16), index=True)  # chat | embedding
+    kind: Mapped[str] = mapped_column(String(16), index=True)  # chat | embedding | image
     name: Mapped[str] = mapped_column(String(64), unique=True)
     base_url: Mapped[str] = mapped_column(String(255))
     api_key_enc: Mapped[str] = mapped_column(Text)

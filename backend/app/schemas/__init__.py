@@ -58,7 +58,7 @@ class TokenPair(BaseModel):
 
 
 class ModelConfigCreate(BaseModel):
-    kind: Literal["chat", "embedding"]
+    kind: Literal["chat", "embedding", "image"]
     name: str = Field(min_length=1, max_length=64)
     base_url: str = Field(min_length=1, max_length=255)
     api_key: str = Field(min_length=1)
@@ -113,6 +113,15 @@ class ModelProviderOut(BaseModel):
     id: str
     label: str
     thinking_supported: bool
+
+
+class LocalModelOut(BaseModel):
+    """Vendored ONNX encoder offered when provider=local."""
+
+    id: str
+    label: str
+    dim: int
+    max_length: int
 
 
 class ModelTestResult(BaseModel):
@@ -337,3 +346,61 @@ class McpToolsResult(BaseModel):
 class McpConnectionTest(BaseModel):
     transport: McpTransport
     config_json: dict[str, Any]
+
+
+# ---------- knowledge bases ----------
+
+
+class KnowledgeBaseCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    description: str = Field(default="", max_length=255)
+
+
+class KnowledgeBaseUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    description: str | None = Field(default=None, max_length=255)
+
+
+class KnowledgeDocOut(BaseModel):
+    id: str
+    name: str
+    size: int
+    chunks: int
+    status: Literal["pending", "indexing", "done", "error"]
+    error: str | None = None
+    created_at: str
+
+
+class KnowledgeBaseOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    doc_count: int
+    chunk_count: int
+    embedding_model: str
+    # True when the default embedding model changed since ingest; retrieval
+    # skips the base until it is reindexed.
+    needs_reindex: bool = False
+    created_at: str
+    updated_at: str
+
+
+class KnowledgeBaseDetailOut(KnowledgeBaseOut):
+    documents: list[KnowledgeDocOut]
+
+
+class KnowledgeSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=1000)
+    k: int = Field(default=5, ge=1, le=20)
+
+
+class KnowledgeSearchHit(BaseModel):
+    base: str
+    document: str
+    text: str
+    score: float
+
+
+class KnowledgeSearchResult(BaseModel):
+    hits: list[KnowledgeSearchHit] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
