@@ -42,7 +42,7 @@ https://gitee.com/ai-agents/minimal-harness.git
   1. 你好
   2. 你是什么模型
   3. 你能做什么
-
+- 体验地址禁止攻击
 
 | 账号 | 密码 | 角色 |
 |---|---|---|
