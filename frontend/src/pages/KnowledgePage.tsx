@@ -372,9 +372,18 @@ export default function KnowledgePage() {
                 message="建库时的 Embedding 模型与当前默认模型不一致，检索已暂停"
                 description="重建索引会用当前默认模型重新向量化全部文档。"
                 action={
-                  <Button size="small" loading={reindexing} onClick={() => void reindex()}>
-                    重建索引
-                  </Button>
+                  <Tooltip title={demoMode ? '演示模式下不可操作' : ''}>
+                    <span>
+                      <Button
+                        size="small"
+                        loading={reindexing}
+                        disabled={demoMode}
+                        onClick={() => void reindex()}
+                      >
+                        重建索引
+                      </Button>
+                    </span>
+                  </Tooltip>
                 }
               />
             )}
@@ -386,15 +395,22 @@ export default function KnowledgePage() {
               <Typography.Text strong>文档（{detail.documents.length}）</Typography.Text>
               <Flex gap={8}>
                 {!detail.needs_reindex && detail.documents.length > 0 && (
-                  <Tooltip title="用当前默认 Embedding 模型重新向量化全部文档">
-                    <Button
-                      size="small"
-                      icon={<ReloadOutlined />}
-                      loading={reindexing}
-                      onClick={() => void reindex()}
-                    >
-                      重建索引
-                    </Button>
+                  <Tooltip
+                    title={
+                      demoMode ? '演示模式下不可操作' : '用当前默认 Embedding 模型重新向量化全部文档'
+                    }
+                  >
+                    <span>
+                      <Button
+                        size="small"
+                        icon={<ReloadOutlined />}
+                        loading={reindexing}
+                        disabled={demoMode}
+                        onClick={() => void reindex()}
+                      >
+                        重建索引
+                      </Button>
+                    </span>
                   </Tooltip>
                 )}
                 <Tooltip title={demoMode ? '演示模式下不可上传' : ''}>
