@@ -268,10 +268,11 @@ function applyEvent(
       // Stream replay (resume / reattach) re-delivers old interrupts: dedupe by
       // interrupt_id (DB-persisted blocks carry backend ids, not `intr-` ids).
       const last = [...get().messages].reverse().find((m) => m.role === 'assistant');
-      const exists = (last?.blocks_json ?? []).some(
-        (b) => b.type === 'interrupt' && b.interrupt_id === ev.payload.interrupt_id,
+      const existing = (last?.blocks_json ?? []).find(
+        (b): b is Extract<Block, { type: 'interrupt' }> =>
+          b.type === 'interrupt' && b.interrupt_id === ev.payload.interrupt_id,
       );
-      if (!exists) {
+      if (!existing) {
         set(() => ({ runStatus: 'waiting_user' }));
         patchBlocks((blocks) => [
           ...blocks,
@@ -282,6 +283,10 @@ function applyEvent(
             resolved: false,
           } as Block,
         ]);
+      } else if (!existing.resolved) {
+        // Replayed pause after a failed resume attempt had flipped the status
+        // back to running: the card is still waiting, restore the real state.
+        set(() => ({ runStatus: 'waiting_user' }));
       }
       break;
     }
@@ -733,6 +738,15 @@ export const useChat = create<ChatState>((set, get) => {
     resumeInterrupt: async (interruptId, decision, extra) => {
       const id = get().activeId;
       if (!id) return;
+      // A click while the run is already executing means a previous resume
+      // is in flight (its agent rebuild delays the response): re-sending would
+      // abort the live request and only earn a 409. Realign with the server
+      // instead -- the card may already be resolved by the in-flight resume.
+      // Legacy step-limit cards resume from idle, so only running is guarded.
+      if (get().runStatus === 'running') {
+        probeAndReattach(id);
+        return;
+      }
       set({ runStatus: 'running' });
       // A live pause resumes the same run handle (event seq continues), so the
       // message stays in place and replay only fills the gap. Legacy step-limit

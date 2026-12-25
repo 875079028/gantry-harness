@@ -522,6 +522,16 @@ async def resume_run(
             message.blocks_json if message else [],
             workspace=settings.workspace_dir(user.id),
         )
+        # Build the agent BEFORE mutating the handle: a failure here (broken
+        # model config, unreachable MCP server) must leave the run paused on
+        # the same interrupt so the user can retry, instead of a resolved card
+        # on a RUNNING handle that will never get a task.
+        model_config = await resolve_chat_model(db, conv)
+        agent = await _get_agent(db, factory, user, conv, model_config)
+        if not handle.active:
+            # stop() finalized the run while the agent was being rebuilt.
+            raise HTTPException(status.HTTP_409_CONFLICT, "回答已停止")
+
         translator.resolve_interrupt(
             body.interrupt_id, body.decision, body.answer
         )
@@ -544,11 +554,6 @@ async def resume_run(
             )
             await db2.commit()
 
-        model_config = await resolve_chat_model(db, conv)
-        agent = await _get_agent(db, factory, user, conv, model_config)
-        if not handle.active:
-            # stop() finalized the run while the agent was being rebuilt.
-            raise HTTPException(status.HTTP_409_CONFLICT, "回答已停止")
         graph_config = {
             "configurable": {"thread_id": thread_id(user.id, conv.id)},
             "recursion_limit": settings.recursion_limit,

@@ -216,17 +216,26 @@ const InterruptCard = memo(function InterruptCard({
   const [editJson, setEditJson] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // The resume request resolves long before its SSE response lands (the
+  // backend rebuilds the agent first). Keep the button loading until the
+  // card is actually resolved by interrupt_resolved (or settled) -- clearing
+  // it on return leaves a zero-feedback window where a second click aborts
+  // the live resume and only earns a 409.
+  useEffect(() => {
+    if (block.resolved) setSubmitting(false);
+  }, [block.resolved]);
+
   const act = async (
     decision: 'approve' | 'reject' | 'edit' | 'answer',
     extra?: { answer?: string; edited_args?: Record<string, unknown> },
   ) => {
+    if (submitting) return;
     setSubmitting(true);
     try {
       await resumeInterrupt(block.interrupt_id, decision, extra);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '提交失败');
-    } finally {
       setSubmitting(false);
+      message.error(err instanceof Error ? err.message : '提交失败');
     }
   };
 
