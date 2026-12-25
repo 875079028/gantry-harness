@@ -128,6 +128,37 @@ location /api/ {
 
 > 注意：RunManager 为进程内状态，后端请以 **单 worker** 运行；多 worker 需改造为共享运行状态（后续版本）。
 
+## 使用 systemd 托管后端（生产推荐）
+
+仓库内置 systemd 服务单元 `backend/etc/gantry-backend.service`（开机自启、崩溃自动重启、日志进入 journal），安装与运维方式如下。
+
+### 安装 / 更新
+
+```bash
+# 1. 将单元文件复制到系统目录（首次安装或修改单元配置后执行）
+cp backend/etc/gantry-backend.service /etc/systemd/system/
+
+# 2. 重载 systemd 并启动（enable 表示开机自启）
+systemctl daemon-reload
+systemctl enable --now gantry-backend
+```
+
+### 查看状态与日志
+
+```bash
+systemctl status gantry-backend          # 运行状态
+journalctl -u gantry-backend -f          # 实时日志
+```
+
+### 停止 / 重启
+
+```bash
+systemctl stop gantry-backend            # 停止服务
+systemctl restart gantry-backend         # 重启服务（更新代码或依赖后执行）
+```
+
+> 注意：服务运行期间**不要再手动执行 uvicorn 占用 8000 端口**，否则 systemd 拉起的实例会因端口冲突反复启动失败（`Restart=always` 每 5 秒重试一次）。两种启动方式只保留一种，生产环境统一用 systemd。
+
 # 使用
 1. 进入设置->模型配置->添加大模型并测试连通性
 2. 新建会话开始任务

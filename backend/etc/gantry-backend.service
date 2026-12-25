@@ -1,0 +1,24 @@
+# Gantry Harness backend systemd unit (source of truth; deployed copy lives in
+# /etc/systemd/system/gantry-backend.service).
+#
+# Install / update:
+#   cp backend/etc/gantry-backend.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now gantry-backend
+# Logs: journalctl -u gantry-backend -f
+
+[Unit]
+Description=Gantry Harness Backend (FastAPI + Uvicorn)
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/root/gantry-harness/backend
+ExecStart=/root/gantry-harness/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

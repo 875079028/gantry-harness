@@ -2,14 +2,11 @@ import { DownloadOutlined } from '@ant-design/icons';
 import { Alert, Button, Drawer, Empty, Image, Spin, Tooltip, message } from 'antd';
 import { useEffect, useState } from 'react';
 import { download, fetchBlob } from '../../api/client';
+import type { PreviewFile } from '../../utils/files';
 import Markdown from './Markdown';
 
-/** 由文件面板点击文件名时传入，root/path 对应后端 /files/download 参数。 */
-export interface PreviewFile {
-  root: string;
-  path: string;
-  name: string;
-}
+// 类型定义在 utils/files.ts（正文文件链接也要用），这里保留原导出位置。
+export type { PreviewFile };
 
 // SVG 经 blob URL 放进 <img> 渲染，脚本不会执行，与普通图片同样安全。
 const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'];

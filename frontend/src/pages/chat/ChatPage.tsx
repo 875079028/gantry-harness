@@ -21,8 +21,9 @@ import {
 import type { BubbleListRef, RoleType } from '@ant-design/x/es/bubble/interface';
 import type { SenderRef } from '@ant-design/x/es/sender';
 import { Alert, Avatar, Button, Drawer, Flex, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import BlocksRenderer from '../../components/chat/BlocksRenderer';
+import { FilePreviewContext } from '../../components/chat/FileLink';
 import FilePanel from '../../components/chat/FilePanel';
 import FilePreviewDrawer, { type PreviewFile } from '../../components/chat/FilePreviewDrawer';
 import { api } from '../../api/client';
@@ -313,10 +314,14 @@ export default function ChatPage() {
   };
 
   // 窄屏下文件列表本身在抽屉里，预览时先收起它避免双层抽屉叠加。
-  const openPreview = (file: PreviewFile) => {
-    setPreviewFile(file);
-    if (narrow) setFilesOpen(false);
-  };
+  // 引用稳定：正文里每个文件链接都订阅这个 context，避免输入时整列重渲染。
+  const openPreview = useCallback(
+    (file: PreviewFile) => {
+      setPreviewFile(file);
+      if (narrow) setFilesOpen(false);
+    },
+    [narrow],
+  );
 
   const handleSend = async (text: string) => {
     if (!text.trim() || busy) return;
@@ -391,246 +396,248 @@ export default function ChatPage() {
   };
 
   return (
-    <div className="chat-page">
-      {!narrow && <FilePanel onPreview={openPreview} />}
-      <div className="chat-main">
-        <div className="chat-header">
-          <Tooltip title={active?.title ?? '新对话'} mouseEnterDelay={0.5}>
-            <span className="chat-header-title">{active?.title ?? '新对话'}</span>
-          </Tooltip>
-          <Flex align="center" gap={10}>
-            {runStatus === 'running' && <Tag color="processing">回答中</Tag>}
-            {runStatus === 'waiting_user' && <Tag color="warning">等待你的处理</Tag>}
-            {narrow && (
-              <Tooltip title="文件空间">
-                <Button
-                  type="text"
-                  icon={<FolderOpenOutlined />}
-                  onClick={() => setFilesOpen(true)}
+    <FilePreviewContext.Provider value={openPreview}>
+      <div className="chat-page">
+        {!narrow && <FilePanel onPreview={openPreview} />}
+        <div className="chat-main">
+          <div className="chat-header">
+            <Tooltip title={active?.title ?? '新对话'} mouseEnterDelay={0.5}>
+              <span className="chat-header-title">{active?.title ?? '新对话'}</span>
+            </Tooltip>
+            <Flex align="center" gap={10}>
+              {runStatus === 'running' && <Tag color="processing">回答中</Tag>}
+              {runStatus === 'waiting_user' && <Tag color="warning">等待你的处理</Tag>}
+              {narrow && (
+                <Tooltip title="文件空间">
+                  <Button
+                    type="text"
+                    icon={<FolderOpenOutlined />}
+                    onClick={() => setFilesOpen(true)}
+                  />
+                </Tooltip>
+              )}
+              <Tooltip title={busy ? '回答进行中，不能切换模型' : '切换本会话使用的大模型'}>
+                <Select
+                  style={{ width: 200 }}
+                  placeholder="选择模型"
+                  value={currentModelId}
+                  disabled={busy || models.length === 0}
+                  onChange={handleSwitchModel}
+                  options={models.map((m) => ({
+                    value: m.id,
+                    label: m.is_default ? `${m.name}（默认）` : m.name,
+                  }))}
+                  notFoundContent="请先在设置中添加模型"
                 />
               </Tooltip>
-            )}
-            <Tooltip title={busy ? '回答进行中，不能切换模型' : '切换本会话使用的大模型'}>
-              <Select
-                style={{ width: 200 }}
-                placeholder="选择模型"
-                value={currentModelId}
-                disabled={busy || models.length === 0}
-                onChange={handleSwitchModel}
-                options={models.map((m) => ({
-                  value: m.id,
-                  label: m.is_default ? `${m.name}（默认）` : m.name,
-                }))}
-                notFoundContent="请先在设置中添加模型"
-              />
-            </Tooltip>
-          </Flex>
-        </div>
-
-        {loadingMessages ? (
-          <div className="chat-empty">
-            <Spin />
+            </Flex>
           </div>
-        ) : !activeId || messages.length === 0 ? (
-          <div className="chat-empty">
-            <Welcome
-              variant="borderless"
-              icon={<Avatar src={logo} shape="square" size={52} />}
-              title="有什么可以帮你？"
-              description="支持任务规划 · 工具调用 · 文档、数据处理 · 代码开发"
-            />
-            <Prompts
-              items={PROMPTS}
-              wrap
-              style={{ marginTop: 24, maxWidth: 720 }}
-              onItemClick={({ data }) => {
-                setInput(String(data.label));
-                senderRef.current?.focus();
-              }}
-            />
-            {models.length === 0 && (
-              <Tag color="warning" style={{ marginTop: 16 }}>
-                尚未配置对话模型，请先到「设置」页添加
+
+          {loadingMessages ? (
+            <div className="chat-empty">
+              <Spin />
+            </div>
+          ) : !activeId || messages.length === 0 ? (
+            <div className="chat-empty">
+              <Welcome
+                variant="borderless"
+                icon={<Avatar src={logo} shape="square" size={52} />}
+                title="有什么可以帮你？"
+                description="支持任务规划 · 工具调用 · 文档、数据处理 · 代码开发"
+              />
+              <Prompts
+                items={PROMPTS}
+                wrap
+                style={{ marginTop: 24, maxWidth: 720 }}
+                onItemClick={({ data }) => {
+                  setInput(String(data.label));
+                  senderRef.current?.focus();
+                }}
+              />
+              {models.length === 0 && (
+                <Tag color="warning" style={{ marginTop: 16 }}>
+                  尚未配置对话模型，请先到「设置」页添加
+                </Tag>
+              )}
+            </div>
+          ) : (
+            <div className="chat-messages-wrap">
+              {loadingMoreMessages && (
+                <div className="chat-loading-more">
+                  <Spin size="small" />
+                </div>
+              )}
+              <Bubble.List
+                ref={listRef}
+                className="chat-messages"
+                autoScroll={false}
+                items={items}
+                role={BUBBLE_ROLES}
+                onScroll={onMessagesScroll}
+              />
+            </div>
+          )}
+
+          <div className="chat-input">
+            {attachments.length > 0 && (
+              <Attachments
+                className="chat-attach-preview"
+                accept={`${IMAGE_ACCEPT},${DOC_ACCEPT}`}
+                // 卡片列表末尾的「+」是继续添加入口，与回形针同一条上传链路。
+                beforeUpload={(file) => {
+                  void uploadFile(file as File);
+                  return false;
+                }}
+                items={attachments.map((f) => ({
+                  uid: f.id,
+                  name: f.name,
+                  size: f.size,
+                  thumbUrl: f.thumbUrl,
+                }))}
+                onRemove={(item) => {
+                  setAttachments((prev) => {
+                    const target = prev.find((f) => f.id === item.uid);
+                    if (target?.thumbUrl) URL.revokeObjectURL(target.thumbUrl);
+                    return prev.filter((f) => f.id !== item.uid);
+                  });
+                }}
+              />
+            )}
+            {uploadingCount > 0 && (
+              <Tag
+                icon={<LoadingOutlined spin />}
+                style={{ marginInlineEnd: 0, marginBottom: 8 }}
+              >
+                上传中…
               </Tag>
             )}
-          </div>
-        ) : (
-          <div className="chat-messages-wrap">
-            {loadingMoreMessages && (
-              <div className="chat-loading-more">
-                <Spin size="small" />
-              </div>
-            )}
-            <Bubble.List
-              ref={listRef}
-              className="chat-messages"
-              autoScroll={false}
-              items={items}
-              role={BUBBLE_ROLES}
-              onScroll={onMessagesScroll}
-            />
-          </div>
-        )}
-
-        <div className="chat-input">
-          {attachments.length > 0 && (
-            <Attachments
-              className="chat-attach-preview"
-              accept={`${IMAGE_ACCEPT},${DOC_ACCEPT}`}
-              // 卡片列表末尾的「+」是继续添加入口，与回形针同一条上传链路。
-              beforeUpload={(file) => {
-                void uploadFile(file as File);
-                return false;
-              }}
-              items={attachments.map((f) => ({
-                uid: f.id,
-                name: f.name,
-                size: f.size,
-                thumbUrl: f.thumbUrl,
-              }))}
-              onRemove={(item) => {
-                setAttachments((prev) => {
-                  const target = prev.find((f) => f.id === item.uid);
-                  if (target?.thumbUrl) URL.revokeObjectURL(target.thumbUrl);
-                  return prev.filter((f) => f.id !== item.uid);
-                });
-              }}
-            />
-          )}
-          {uploadingCount > 0 && (
-            <Tag
-              icon={<LoadingOutlined spin />}
-              style={{ marginInlineEnd: 0, marginBottom: 8 }}
-            >
-              上传中…
-            </Tag>
-          )}
-          <Sender
-            ref={senderRef}
-            value={input}
-            onChange={setInput}
-            onSubmit={handleSend}
-            loading={busy}
-            onCancel={() =>
-              void stop().catch((err) =>
-                message.error(err instanceof Error ? err.message : '停止失败'),
-              )
-            }
-            onPasteFile={(files) => {
-              if (!supportsImage) {
-                message.warning('当前模型不支持图片输入，附件上传已关闭');
-                return;
+            <Sender
+              ref={senderRef}
+              value={input}
+              onChange={setInput}
+              onSubmit={handleSend}
+              loading={busy}
+              onCancel={() =>
+                void stop().catch((err) =>
+                  message.error(err instanceof Error ? err.message : '停止失败'),
+                )
               }
-              // 一次粘贴可能带多个文件，逐个走同一上传链路。
-              Array.from(files).forEach((file) => void uploadFile(file));
-            }}
-            placeholder={
-              runStatus === 'waiting_user'
-                ? '请先在上方回复问题、审批操作或确认是否继续'
-                : '输入消息，Enter 发送，Shift+Enter 换行，可粘贴文件'
-            }
-            prefix={
-              // Sender's content onMouseDown force-focuses its textarea, which
-              // blurs the Select and closes its dropdown. Stop the bubble so
-              // prefix controls keep their own focus.
-              <Flex align="center" gap={2} onMouseDown={(e) => e.stopPropagation()}>
-                <Upload
-                  accept={`${IMAGE_ACCEPT},${DOC_ACCEPT}`}
-                  multiple
-                  showUploadList={false}
-                  beforeUpload={(file) => {
-                    void uploadFile(file as File);
-                    return false;
-                  }}
-                  disabled={busy || !supportsImage}
-                >
-                  {/* 禁用态按钮不触发鼠标事件，Tooltip 需要一层 span 才能浮出。 */}
-                  <Tooltip
-                    title={
-                      supportsImage
-                        ? '上传图片或文档（png/jpg/webp/gif/pdf/txt/md/docx）'
-                        : '当前模型不支持图片输入，附件上传已关闭'
-                    }
+              onPasteFile={(files) => {
+                if (!supportsImage) {
+                  message.warning('当前模型不支持图片输入，附件上传已关闭');
+                  return;
+                }
+                // 一次粘贴可能带多个文件，逐个走同一上传链路。
+                Array.from(files).forEach((file) => void uploadFile(file));
+              }}
+              placeholder={
+                runStatus === 'waiting_user'
+                  ? '请先在上方回复问题、审批操作或确认是否继续'
+                  : '输入消息，Enter 发送，Shift+Enter 换行，可粘贴文件'
+              }
+              prefix={
+                // Sender's content onMouseDown force-focuses its textarea, which
+                // blurs the Select and closes its dropdown. Stop the bubble so
+                // prefix controls keep their own focus.
+                <Flex align="center" gap={2} onMouseDown={(e) => e.stopPropagation()}>
+                  <Upload
+                    accept={`${IMAGE_ACCEPT},${DOC_ACCEPT}`}
+                    multiple
+                    showUploadList={false}
+                    beforeUpload={(file) => {
+                      void uploadFile(file as File);
+                      return false;
+                    }}
+                    disabled={busy || !supportsImage}
                   >
-                    <span>
-                      <Button
-                        type="text"
-                        icon={<PaperClipOutlined />}
-                        disabled={busy || !supportsImage}
-                        className="attach-btn"
-                      />
-                    </span>
-                  </Tooltip>
-                </Upload>
-                {/* Mode hint lives inside the dropdown footer: a wrapping Tooltip
-                    would fight with the dropdown popup and break selection. */}
-                <Select<PermissionMode>
-                  className="mode-select"
-                  variant="borderless"
-                  size="small"
-                  style={{ width: 132 }}
-                  popupMatchSelectWidth={false}
-                  value={permissionMode}
-                  disabled={busy}
-                  onChange={(mode) => void handleSwitchMode(mode)}
-                  popupRender={(menu) => (
-                    <>
-                      {menu}
-                      <div
-                        style={{
-                          borderTop: '1px solid #f3f4f6',
-                          padding: '6px 12px',
-                          fontSize: 12,
-                          color: '#9ca3af',
-                          maxWidth: 260,
-                        }}
-                      >
-                        {permissionMode === 'allow_all'
-                          ? '跳过所有审批自动执行（上传/技能目录仍只读）'
-                          : '是否审批由「设置 → 安全设置」中的策略决定'}
-                      </div>
-                    </>
-                  )}
-                  options={[
-                    {
-                      value: 'ask',
-                      label: (
-                        <span>
-                          <LockOutlined style={{ marginRight: 5 }} />
-                          按安全设置
-                        </span>
-                      ),
-                    },
-                    {
-                      value: 'allow_all',
-                      label: (
-                        <span>
-                          <UnlockOutlined style={{ marginRight: 5 }} />
-                          允许所有权限
-                        </span>
-                      ),
-                    },
-                  ]}
-                />
-              </Flex>
-            }
-          />
+                    {/* 禁用态按钮不触发鼠标事件，Tooltip 需要一层 span 才能浮出。 */}
+                    <Tooltip
+                      title={
+                        supportsImage
+                          ? '上传图片或文档（png/jpg/webp/gif/pdf/txt/md/docx）'
+                          : '当前模型不支持图片输入，附件上传已关闭'
+                      }
+                    >
+                      <span>
+                        <Button
+                          type="text"
+                          icon={<PaperClipOutlined />}
+                          disabled={busy || !supportsImage}
+                          className="attach-btn"
+                        />
+                      </span>
+                    </Tooltip>
+                  </Upload>
+                  {/* Mode hint lives inside the dropdown footer: a wrapping Tooltip
+                      would fight with the dropdown popup and break selection. */}
+                  <Select<PermissionMode>
+                    className="mode-select"
+                    variant="borderless"
+                    size="small"
+                    style={{ width: 132 }}
+                    popupMatchSelectWidth={false}
+                    value={permissionMode}
+                    disabled={busy}
+                    onChange={(mode) => void handleSwitchMode(mode)}
+                    popupRender={(menu) => (
+                      <>
+                        {menu}
+                        <div
+                          style={{
+                            borderTop: '1px solid #f3f4f6',
+                            padding: '6px 12px',
+                            fontSize: 12,
+                            color: '#9ca3af',
+                            maxWidth: 260,
+                          }}
+                        >
+                          {permissionMode === 'allow_all'
+                            ? '跳过所有审批自动执行（上传/技能目录仍只读）'
+                            : '是否审批由「设置 → 安全设置」中的策略决定'}
+                        </div>
+                      </>
+                    )}
+                    options={[
+                      {
+                        value: 'ask',
+                        label: (
+                          <span>
+                            <LockOutlined style={{ marginRight: 5 }} />
+                            按安全设置
+                          </span>
+                        ),
+                      },
+                      {
+                        value: 'allow_all',
+                        label: (
+                          <span>
+                            <UnlockOutlined style={{ marginRight: 5 }} />
+                            允许所有权限
+                          </span>
+                        ),
+                      },
+                    ]}
+                  />
+                </Flex>
+              }
+            />
+          </div>
         </div>
+        {narrow && (
+          <Drawer
+            rootClassName="file-panel-drawer"
+            placement="right"
+            width={340}
+            open={filesOpen}
+            onClose={() => setFilesOpen(false)}
+            closable={false}
+            styles={{ body: { padding: 0 } }}
+          >
+            <FilePanel onPreview={openPreview} />
+          </Drawer>
+        )}
+        <FilePreviewDrawer file={previewFile} onClose={() => setPreviewFile(null)} />
       </div>
-      {narrow && (
-        <Drawer
-          rootClassName="file-panel-drawer"
-          placement="right"
-          width={340}
-          open={filesOpen}
-          onClose={() => setFilesOpen(false)}
-          closable={false}
-          styles={{ body: { padding: 0 } }}
-        >
-          <FilePanel onPreview={openPreview} />
-        </Drawer>
-      )}
-      <FilePreviewDrawer file={previewFile} onClose={() => setPreviewFile(null)} />
-    </div>
+    </FilePreviewContext.Provider>
   );
 }

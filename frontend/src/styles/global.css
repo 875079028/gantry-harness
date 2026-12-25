@@ -874,6 +874,42 @@ body {
   border-radius: 8px;
 }
 
+/* 指向文件空间某文件的链接（模型正文里引用生成的图片 / 文档）：带文件图标 +
+   虚线下划线与普通外链区分，点击打开与文件面板相同的预览抽屉。 */
+.md-file-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: baseline;
+  color: #4f46e5;
+  cursor: pointer;
+  text-decoration: none;
+  border-bottom: 1px dashed rgba(79, 70, 229, 0.45);
+  transition: background 0.15s;
+}
+
+.md-file-link .anticon {
+  font-size: 0.9em;
+}
+
+.md-file-link:hover {
+  color: #4338ca;
+  border-bottom-color: #4338ca;
+  background: rgba(79, 70, 229, 0.06);
+}
+
+.md-file-link:focus-visible {
+  outline: 2px solid rgba(79, 70, 229, 0.4);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* 页面没有提供预览入口时（如技能说明页）只做展示，不响应交互。 */
+.md-file-link.static {
+  cursor: default;
+  border-bottom: none;
+}
+
 .md-body pre {
   background: #f6f8fa;
   border-radius: 10px;
