@@ -4,17 +4,36 @@ The translator also accumulates the ordered ``blocks`` representation of the
 assistant message, so history replay renders exactly like live streaming.
 """
 
+import asyncio
 import time
+from pathlib import Path
 from typing import Any
 
+from app.agent.snapshot import diff_snapshot, snapshot_workspace
 from app.core.config import settings
 
 PLAN_TOOL = "write_todos"
 SUBAGENT_TOOL = "task"
+EXECUTE_TOOL = "execute"
+# File tools whose file_path argument names the file they produce.
+WRITE_TOOLS = ("write_file", "edit_file")
+
+
+def _file_ref(virtual_path: str) -> dict | None:
+    """Virtual agent path (/workspace/out/a.png) -> file space reference."""
+    for root in ("workspace", "uploads"):
+        prefix = f"/{root}/"
+        if virtual_path.startswith(prefix):
+            rel = virtual_path[len(prefix):].strip("/")
+            if rel and ".." not in rel.split("/"):
+                return {"root": root, "path": rel, "name": rel.rsplit("/", 1)[-1]}
+    return None
 
 
 class EventTranslator:
-    def __init__(self, blocks: list[dict] | None = None) -> None:
+    def __init__(
+        self, blocks: list[dict] | None = None, workspace: Path | None = None
+    ) -> None:
         self.blocks: list[dict] = list(blocks or [])
         self.usage: dict[str, int] = {
             "input_tokens": 0,
@@ -26,6 +45,10 @@ class EventTranslator:
         self._reasoning_block: dict | None = None
         self._tool_blocks: dict[str, dict] = {}
         self._tool_started: dict[str, float] = {}
+        # Workspace for execute snapshots; None disables file tracking.
+        self._workspace = workspace
+        self._execute_before: dict | None = None
+        self._execute_changes: list[dict] = []
         # Subagent card that new blocks belong to, resolved per event from
         # its parent_ids chain (correct even for parallel subagents).
         self._current_parent: dict | None = None
@@ -91,6 +114,22 @@ class EventTranslator:
                 block["decision"] = "expired"
 
     # ---------- stream translation ----------
+
+    async def atranslate(self, event: dict, namespace: tuple = ()) -> list[tuple[str, dict]]:
+        """translate() plus the off-loop work it needs: workspace snapshots
+        around ``execute`` run in a thread so a large tree never blocks the
+        event loop serving SSE."""
+        if self._workspace is not None and event.get("name") == EXECUTE_TOOL:
+            kind = event.get("event")
+            if kind == "on_tool_start":
+                self._execute_before = await asyncio.to_thread(
+                    snapshot_workspace, self._workspace
+                )
+            elif kind == "on_tool_end" and self._execute_before is not None:
+                after = await asyncio.to_thread(snapshot_workspace, self._workspace)
+                self._execute_changes = diff_snapshot(self._execute_before, after)
+                self._execute_before = None
+        return self.translate(event, namespace)
 
     def _parent_for(self, event: dict) -> dict | None:
         """Nearest subagent ancestor of this event's run, via parent_ids.
@@ -294,23 +333,33 @@ class EventTranslator:
         duration_ms = int((time.perf_counter() - started) * 1000) if started else 0
 
         preview = result_text[: settings.tool_result_preview_chars]
+        # Files this call produced: write/edit tools name the file directly;
+        # execute reports what the command created or changed in the workspace
+        # (kept even on error: a failed command may still have written output).
+        files: list[dict] = []
+        if name in WRITE_TOOLS and status == "ok":
+            ref = _file_ref(str((block.get("args") or {}).get("file_path") or ""))
+            if ref:
+                files = [ref]
+        elif name == EXECUTE_TOOL and self._execute_changes:
+            files, self._execute_changes = self._execute_changes, []
         block.update(
             status=status,
             result=preview,
             result_truncated=len(result_text) > len(preview),
             duration_ms=duration_ms,
         )
-        return [
-            (
-                "tool_call_end",
-                {
-                    "block_id": block["id"],
-                    "status": status,
-                    "result_summary": preview,
-                    "duration_ms": duration_ms,
-                },
-            )
-        ]
+        if files:
+            block["files"] = files
+        payload = {
+            "block_id": block["id"],
+            "status": status,
+            "result_summary": preview,
+            "duration_ms": duration_ms,
+        }
+        if files:
+            payload["files"] = files
+        return [("tool_call_end", payload)]
 
     # ---------- interrupts ----------
 
@@ -475,12 +524,12 @@ class EventTranslator:
     @staticmethod
     def _end_event(b: dict) -> tuple[str, dict]:
         # tool cards and subagent cards share the same closing event.
-        return (
-            "tool_call_end",
-            {
-                "block_id": b["id"],
-                "status": b.get("status", "ok"),
-                "result_summary": b.get("result", ""),
-                "duration_ms": b.get("duration_ms", 0),
-            },
-        )
+        payload = {
+            "block_id": b["id"],
+            "status": b.get("status", "ok"),
+            "result_summary": b.get("result", ""),
+            "duration_ms": b.get("duration_ms", 0),
+        }
+        if b.get("files"):
+            payload["files"] = b["files"]
+        return ("tool_call_end", payload)

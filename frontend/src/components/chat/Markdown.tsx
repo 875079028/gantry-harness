@@ -12,11 +12,13 @@ import { resolveVirtualPath } from '../../utils/files';
 import { FileLink } from './FileLink';
 import MermaidBlock from './MermaidBlock';
 
-// 模型常在正文里裸写文件空间路径（/workspace/x.png、uploads/a.svg）而不是用
-// Markdown 链接语法：在 mdast 文本节点上按正则切成 text + link，让它和
-// [x](path) 走同一条渲染链路。前面必须是行首或分隔符，避免命中 URL 中段。
+// 模型有时不用 Markdown 链接语法而是直接写带虚拟根的路径（/workspace/x.png、
+// uploads/a.svg）：在 mdast 文本节点上按正则切成 text + link，让它和 [x](path)
+// 走同一条渲染链路。只认带虚拟根的显式路径——裸文件名没有目录信息，
+// 不在这里猜（工具产出的文件由 tool block 的 files 字段结构化给出）。
+// 前面必须是行首或分隔符，避免命中 URL 中段。
 const BARE_PATH_RE =
-  /(^|[\s(（\[【"'“‘：:>])(\/?(?:workspace|uploads)\/[^\s<>"'`()（）\[\]【】,，。；、！？!?:：]+)/g;
+  /(^|[\s(（\[【"'“‘：:>,，、;；])(\/?(?:workspace|uploads)\/[^\s<>"'`()（）\[\]【】,，。；、！？!?:：]+)/g;
 // 只有末段带扩展名的才算文件，目录提及（如 /workspace/output/）不转链接。
 const FILE_LIKE_RE = /\/[^/]+\.[A-Za-z0-9]{1,8}$/;
 
@@ -39,7 +41,7 @@ function splitBarePaths(value: string): Node[] | null {
     const before = value.slice(last, m.index) + lead;
     if (before) parts.push(textNode(before));
     parts.push(linkNode(path));
-    last = m.index + lead.length + m[2].length;
+    last = m.index + m[0].length - (m[2].length - path.length);
   }
   if (parts.length === 0) return null;
   if (last < value.length) parts.push(textNode(value.slice(last)));
@@ -53,12 +55,7 @@ function linkify(node: Node): void {
   const next: Node[] = [];
   let changed = false;
   for (const child of node.children as Node[]) {
-    if (
-      child.type === 'text' &&
-      'value' in child &&
-      typeof child.value === 'string' &&
-      child.value.includes('/')
-    ) {
+    if (child.type === 'text' && 'value' in child && typeof child.value === 'string') {
       const parts = splitBarePaths(child.value);
       if (parts) {
         changed = true;

@@ -233,6 +233,8 @@ function applyEvent(
         status: ev.payload.status,
         result: ev.payload.result_summary,
         duration_ms: ev.payload.duration_ms,
+        // 本次调用产出的文件随卡片一起落地（旧事件 / 无产出时保持原样）。
+        ...(ev.payload.files?.length ? { files: ev.payload.files } : {}),
       } as Partial<Block>);
       break;
     case 'plan_update':

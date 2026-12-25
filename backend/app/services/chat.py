@@ -223,7 +223,7 @@ async def _produce(
                 namespace, event = item
             else:
                 namespace, event = (), item
-            for event_type, payload in translator.translate(event, namespace):
+            for event_type, payload in await translator.atranslate(event, namespace):
                 handle.publish(event_type, payload)
 
         state = await agent.aget_state(graph_config)
@@ -324,7 +324,9 @@ async def start_chat(
         db.add(run)
         await db.commit()
 
-        translator = EventTranslator()
+        # Tool cards carry the files they produced; execute diffs need the
+        # user's workspace to snapshot around each command.
+        translator = EventTranslator(workspace=settings.workspace_dir(user.id))
         handle = RunHandle(
             run_id=run.id, conversation_id=conv.id, message_id=assistant_msg.id
         )
@@ -414,7 +416,9 @@ async def _resume_legacy_recursion(
 
     # deepcopy: EventTranslator mutates block dicts in place; sharing them with
     # the loaded ORM value would confuse SQLAlchemy's change detection.
-    translator = EventTranslator(copy.deepcopy(msg.blocks_json or []))
+    translator = EventTranslator(
+        copy.deepcopy(msg.blocks_json or []), workspace=settings.workspace_dir(user.id)
+    )
     translator.add_recursion_limit(body.interrupt_id, int(match.group(1)))
     translator.resolve_interrupt(body.interrupt_id, body.decision)
     run = await db.scalar(
@@ -514,7 +518,10 @@ async def resume_run(
             graph_input = Command(resume=resume_value)
 
         message = await db.get(Message, handle.message_id)
-        translator = EventTranslator(message.blocks_json if message else [])
+        translator = EventTranslator(
+            message.blocks_json if message else [],
+            workspace=settings.workspace_dir(user.id),
+        )
         translator.resolve_interrupt(
             body.interrupt_id, body.decision, body.answer
         )

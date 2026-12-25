@@ -76,6 +76,13 @@ interface BlockBase {
   parent_block_id?: string;
 }
 
+/** 工具调用产出的文件（write/edit 的目标文件，或 execute 在工作区新建/修改的文件）。 */
+export interface GeneratedFile {
+  root: string;
+  path: string;
+  name: string;
+}
+
 export type Block =
   | (BlockBase & { type: 'reasoning'; text: string; text_truncated?: boolean })
   | (BlockBase & { type: 'text'; text: string })
@@ -92,6 +99,8 @@ export type Block =
       result?: string;
       result_truncated?: boolean;
       duration_ms?: number;
+      /** 本次调用产出/修改的文件，前端渲染为可点击的文件 chip。 */
+      files?: GeneratedFile[];
     })
   | (BlockBase & { type: 'plan'; todos: TodoItem[] })
   | (BlockBase & {
@@ -265,6 +274,7 @@ export type SSEEvent =
         status: 'ok' | 'error' | 'stopped';
         result_summary: string;
         duration_ms: number;
+        files?: GeneratedFile[];
       };
     }
   | { type: 'plan_update'; payload: { block_id: string; todos: TodoItem[] } }

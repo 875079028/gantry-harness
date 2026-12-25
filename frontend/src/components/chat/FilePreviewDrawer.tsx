@@ -1,5 +1,5 @@
 import { DownloadOutlined } from '@ant-design/icons';
-import { Alert, Button, Drawer, Empty, Image, Spin, Tooltip, message } from 'antd';
+import { Alert, Button, Drawer, Empty, Image, Spin, Tooltip, Typography, message } from 'antd';
 import { useEffect, useState } from 'react';
 import { download, fetchBlob } from '../../api/client';
 import type { PreviewFile } from '../../utils/files';
@@ -81,6 +81,8 @@ export default function FilePreviewDrawer({
   const [content, setContent] = useState<PreviewContent>({});
 
   const kind = file ? kindOf(file.name) : 'unsupported';
+  // 虚拟路径与文件面板、正文文件链接一致：/workspace/... 或 /uploads/...
+  const virtualPath = file ? `/${file.root}/${file.path}` : '';
 
   useEffect(() => {
     if (!file || kind === 'unsupported') return;
@@ -192,9 +194,19 @@ export default function FilePreviewDrawer({
       destroyOnClose
       title={
         file && (
-          <Tooltip title={file.path} mouseEnterDelay={0.5}>
-            <span className="file-preview-title">{file.name}</span>
-          </Tooltip>
+          <div className="file-preview-heading">
+            <Tooltip title={file.name} mouseEnterDelay={0.5}>
+              <span className="file-preview-title">{file.name}</span>
+            </Tooltip>
+            <Typography.Text
+              className="file-preview-path"
+              type="secondary"
+              copyable={{ text: virtualPath }}
+              ellipsis={{ tooltip: virtualPath }}
+            >
+              {virtualPath}
+            </Typography.Text>
+          </div>
         )
       }
       extra={

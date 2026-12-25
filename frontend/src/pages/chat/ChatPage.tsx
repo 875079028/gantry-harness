@@ -22,7 +22,7 @@ import type { BubbleListRef, RoleType } from '@ant-design/x/es/bubble/interface'
 import type { SenderRef } from '@ant-design/x/es/sender';
 import { Alert, Avatar, Button, Drawer, Flex, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import BlocksRenderer from '../../components/chat/BlocksRenderer';
+import BlocksRenderer, { GeneratedFilesRow, generatedFilesOf } from '../../components/chat/BlocksRenderer';
 import { FilePreviewContext } from '../../components/chat/FileLink';
 import FilePanel from '../../components/chat/FilePanel';
 import FilePreviewDrawer, { type PreviewFile } from '../../components/chat/FilePreviewDrawer';
@@ -112,9 +112,12 @@ const AssistantBubble = memo(function AssistantBubble({ msg }: { msg: Message })
     () => ({ conversationId: msg.conversation_id, messageId: msg.id }),
     [msg.conversation_id, msg.id],
   );
+  // 本轮回答产出/修改的文件汇总（工具卡片里也有按步骤的 chip）。
+  const generatedFiles = useMemo(() => generatedFilesOf(blocks), [msg.blocks_json]);
   return (
     <>
       <BlocksRenderer blocks={blocks} live={live} source={source} />
+      <GeneratedFilesRow files={generatedFiles} />
       {live && blocks.length === 0 && (
         <span style={{ color: '#9ca3af', fontSize: 13 }}>
           <LoadingOutlined spin /> 正在思考…

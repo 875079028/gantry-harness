@@ -11,8 +11,9 @@ import { Think, ThoughtChain, type ThoughtChainItemType } from '@ant-design/x';
 import { Alert, Button, Flex, Input, Modal, Spin, Tag, message } from 'antd';
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '../../api/client';
-import type { Block, BlockStatus } from '../../api/types';
+import type { Block, BlockStatus, GeneratedFile } from '../../api/types';
 import { useChat } from '../../stores/chat';
+import { FileLink } from './FileLink';
 import Markdown from './Markdown';
 
 /** Where a block lives, for lazily fetching its full (unslimmed) content. */
@@ -32,6 +33,48 @@ const CHAIN_STATUS: Record<BlockStatus, NonNullable<ThoughtChainItemType['status
   error: 'error',
   stopped: 'abort',
 };
+
+/** 一次工具调用产出的文件：胶囊 chip，点击走文件空间的预览抽屉。 */
+const FileChips = memo(function FileChips({ files }: { files: GeneratedFile[] }) {
+  return (
+    <span className="block-file-chips">
+      {files.map((f) => (
+        <FileLink key={`${f.root}:${f.path}`} file={f} chip />
+      ))}
+    </span>
+  );
+});
+
+/** 消息级汇总：本轮回答里所有工具（含子智能体内部）产出/修改的文件，
+ *  按 root:path 去重后平铺在正文下方，不用展开过程折叠就能看到产物。 */
+export function generatedFilesOf(blocks: Block[]): GeneratedFile[] {
+  const seen = new Set<string>();
+  const out: GeneratedFile[] = [];
+  for (const b of blocks) {
+    if (b.type !== 'tool' || !b.files) continue;
+    for (const f of b.files) {
+      const key = `${f.root}:${f.path}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(f);
+    }
+  }
+  return out;
+}
+
+export const GeneratedFilesRow = memo(function GeneratedFilesRow({
+  files,
+}: {
+  files: GeneratedFile[];
+}) {
+  if (files.length === 0) return null;
+  return (
+    <div className="msg-generated-files">
+      <span className="msg-generated-files-label">生成/修改的文件</span>
+      <FileChips files={files} />
+    </div>
+  );
+});
 
 /** 思考节点内容：挂载（展开）时才补齐被截断的思考文本。 */
 function ReasoningContent({
@@ -438,7 +481,12 @@ function chainItem(
             )}
           </Flex>
         ),
-        description: block.status === 'running' ? '执行中…' : undefined,
+        description:
+          block.status === 'running'
+            ? '执行中…'
+            : block.files && block.files.length > 0
+              ? <FileChips files={block.files} />
+              : undefined,
         status: CHAIN_STATUS[block.status],
         collapsible: true,
         content: <ToolDetail block={block} source={source} />,

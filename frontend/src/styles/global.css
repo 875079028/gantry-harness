@@ -320,6 +320,14 @@ body {
   flex-direction: column;
 }
 
+/* 抽屉标题：文件名一行 + 虚拟路径一行（可复制，过长省略）。 */
+.file-preview-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .file-preview-title {
   display: inline-block;
   max-width: 100%;
@@ -327,6 +335,14 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: bottom;
+}
+
+.file-preview-path {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  font-family: monospace;
 }
 
 .file-preview-status {
@@ -591,6 +607,29 @@ body {
   align-items: center;
 }
 
+/* 消息底部：本轮回答产出/修改的文件汇总（无需展开过程折叠）。 */
+.msg-generated-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid #f3f4f6;
+  border-radius: 10px;
+  background: #fafafa;
+}
+
+.msg-generated-files-label {
+  font-size: 12px;
+  color: #9ca3af;
+  margin-right: 2px;
+}
+
+.msg-generated-files .block-file-chips {
+  margin-top: 0;
+}
+
 /* ---------- blocks（过程组 Think + 内层 ThoughtChain，这里只做主题微调） ---------- */
 
 .block-process {
@@ -646,6 +685,14 @@ body {
   color: #9ca3af;
   font-size: 12px;
   font-weight: 400;
+}
+
+/* 工具卡片标题下方的产出文件 chips。 */
+.block-file-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 .block-tool-detail {
@@ -902,6 +949,35 @@ body {
   outline: 2px solid rgba(79, 70, 229, 0.4);
   outline-offset: 2px;
   border-radius: 4px;
+}
+
+/* 胶囊形态：工具卡片下方 / 消息底部的「生成/修改的文件」。 */
+.md-file-link.chip {
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #f9fafb;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #374151;
+  max-width: 100%;
+}
+
+.md-file-link.chip .anticon {
+  color: #4f46e5;
+}
+
+.md-file-link-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-file-link.chip:hover {
+  color: #4338ca;
+  border-color: #a5b4fc;
+  background: #eef2ff;
 }
 
 /* 页面没有提供预览入口时（如技能说明页）只做展示，不响应交互。 */
