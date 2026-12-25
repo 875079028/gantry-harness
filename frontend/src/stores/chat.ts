@@ -407,7 +407,10 @@ export const useChat = create<ChatState>((set, get) => {
       body,
       signal: controller.signal,
       onEvent: (ev) => applyEvent(set, get, convId, ev),
-      onError: () => {
+      onError: (msg) => {
+        // Browser-console trace: stream failures otherwise self-heal
+        // silently, which made this class of bug very hard to diagnose.
+        console.warn(`[chat] stream error (conv ${convId}):`, msg);
         // Connection dropped: the run may still be alive, or the server may
         // have restarted and lost it. Probe before reattaching to avoid an
         // endless 409 retry loop that locks the input forever.

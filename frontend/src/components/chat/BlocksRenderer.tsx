@@ -34,6 +34,10 @@ const CHAIN_STATUS: Record<BlockStatus, NonNullable<ThoughtChainItemType['status
   stopped: 'abort',
 };
 
+/** 工具名 → 聊天界面展示名：仅改展示，不影响后端真实工具名与参数。 */
+const TOOL_DISPLAY_NAME: Record<string, string> = { execute: 'shell' };
+const toolDisplayName = (name: string) => TOOL_DISPLAY_NAME[name] ?? name;
+
 /** 一次工具调用产出的文件：胶囊 chip，点击走文件空间的预览抽屉。 */
 const FileChips = memo(function FileChips({ files }: { files: GeneratedFile[] }) {
   return (
@@ -399,7 +403,7 @@ const InterruptCard = memo(function InterruptCard({
                   )}
                   <span>
                     请求执行
-                    <Tag className="interrupt-tool-name">{req.tool_name}</Tag>
+                    <Tag className="interrupt-tool-name">{toolDisplayName(req.tool_name)}</Tag>
                     {req.description && (
                       <span className="interrupt-request-desc">{req.description}</span>
                     )}
@@ -483,7 +487,7 @@ function chainItem(
         key: block.id,
         title: (
           <Flex align="center" gap={8}>
-            <span className="block-tool-name">{block.name}</span>
+            <span className="block-tool-name">{toolDisplayName(block.name)}</span>
             {block.kind !== 'tool' && <Tag style={{ marginInlineEnd: 0 }}>{block.kind}</Tag>}
             {block.status !== 'running' && (
               <span className="block-tool-duration">{block.duration_ms ?? 0} ms</span>
