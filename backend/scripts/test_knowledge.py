@@ -1,7 +1,7 @@
 """Offline smoke test for services.knowledge (fake embeddings, no network).
 
 Run: backend/.venv/bin/python3.12 scripts/test_knowledge.py
-Covers: create -> upload/index -> dump persistence -> reload search ->
+Covers: create -> upload/index -> sqlite persistence -> reopen search ->
 document delete -> base delete. Uses a throwaway user id and cleans up.
 """
 
@@ -70,11 +70,11 @@ async def main() -> None:
         d = detail["documents"][0]
         assert d["status"] == "done", d
         assert d["chunks"] > 0
-        assert (kb._kb_dir(USER, kb_id) / "index.json").is_file()
+        assert (kb._kb_dir(USER, kb_id) / "vectors.db").is_file()
         print(f"index ok: {d['chunks']} chunks")
 
-        # Simulate restart: drop caches, search must reload from disk.
-        kb._store_cache.clear()
+        # Simulate restart: drop the cached handle, search must reopen the db.
+        kb._evict_conn(USER, kb_id)
         hits, notes = await kb.search(None, USER, "报销发票怎么审批")
         assert hits and hits[0]["document"] == "制度.md", (hits, notes)
         assert "报销" in hits[0]["text"]
@@ -85,7 +85,7 @@ async def main() -> None:
         assert notes and "未找到" in notes[0]
 
         await kb.delete_document(USER, kb_id, doc["id"])
-        kb._store_cache.clear()
+        kb._evict_conn(USER, kb_id)
         hits, _ = await kb.search(None, USER, "报销发票")
         assert not hits, hits
         assert not list((kb._kb_dir(USER, kb_id) / "files").glob("*"))

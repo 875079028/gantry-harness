@@ -5,28 +5,28 @@ memory.db stay outside the alembic-managed business database:
 
     data/knowledge/{user_id}/{kb_id}/
         meta.json   - base info, document registry, embedding identity
-        index.json  - InMemoryVectorStore.dump (vectors + chunks + metadata)
+        vectors.db  - sqlite-vec store (vectors + chunks + metadata)
         files/      - original uploads, kept so the index can be rebuilt
 
-Vectors are computed once at ingest and persisted via the store's built-in
-dump/load; restarts reload from disk without re-embedding. Query-time
-retrieval is a single asimilarity_search_with_score call (embed query +
-cosine top-k), exposed to the agent as the search_knowledge tool.
+Vectors are computed once at ingest and inserted into a vec0 virtual
+table; restarts reopen the database without re-embedding. Query-time
+retrieval embeds the query outside the KB lock, then runs a cosine KNN
+MATCH under it, exposed to the agent as the search_knowledge tool.
 """
 
 import asyncio
 import json
 import logging
 import shutil
+import sqlite3
 import uuid
 from collections import defaultdict
-from datetime import datetime
 from pathlib import Path
 
+import sqlite_vec
 from cachetools import LRUCache
 from fastapi import HTTPException, UploadFile, status
 from langchain_core.embeddings import Embeddings
-from langchain_core.vectorstores import InMemoryVectorStore
 from langchain_openai import OpenAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sqlalchemy import select
@@ -51,9 +51,17 @@ MAX_CHUNK_CHARS = 1000
 # rarely exist in CJK text; sentence punctuation keeps chunks coherent.
 SPLIT_SEPARATORS = ["\n\n", "\n", "。", "！", "？", "；", " ", ""]
 
-# Loaded stores stay hot for retrieval; eviction is safe because every
-# mutation dumps to disk first.
-_store_cache: LRUCache = LRUCache(maxsize=16)
+# Open connections stay hot for retrieval. Every access happens under the
+# per-KB lock, so one check_same_thread=False handle per base is safe;
+# eviction must close it, not just drop the reference.
+class _ConnCache(LRUCache):
+    def popitem(self):
+        key, conn = super().popitem()
+        conn.close()
+        return key, conn
+
+
+_conn_cache: _ConnCache = _ConnCache(maxsize=16)
 # Encoder instances are expensive to build (ONNX session load); config
 # edits invalidate the entry via updated_at.
 _emb_cache: LRUCache = LRUCache(maxsize=4)
@@ -173,7 +181,8 @@ def _embeddings_for(config: ModelConfig) -> Embeddings:
 
 
 def _insert_vectors(
-    store: InMemoryVectorStore,
+    user_id: int,
+    kb_id: str,
     doc_id: str,
     doc_name: str,
     pieces: list[str],
@@ -181,17 +190,35 @@ def _insert_vectors(
 ) -> None:
     """Insert precomputed vectors under the lock.
 
-    Mirrors InMemoryVectorStore.add_documents' entry format so the slow
-    embedding phase can run outside the lock (uploads must not wait on it).
+    The slow embedding phase runs outside the lock (uploads must not wait
+    on it); the vec0 table is created lazily at the encoder's dimension.
     """
-    for i, (piece, vector) in enumerate(zip(pieces, vectors)):
-        entry_id = f"{doc_id}:{i}"
-        store.store[entry_id] = {
-            "id": entry_id,
-            "vector": vector,
-            "text": piece,
-            "metadata": {"doc_id": doc_id, "doc_name": doc_name},
-        }
+    if not vectors:
+        return
+    conn = _conn(user_id, kb_id)
+    conn.execute(
+        f"""CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING vec0(
+            chunk_id TEXT PRIMARY KEY,
+            doc_id TEXT PARTITION KEY,
+            embedding float[{len(vectors[0])}] distance_metric=cosine,
+            +text TEXT, +doc_name TEXT
+        )"""
+    )
+    conn.executemany(
+        "INSERT INTO chunks(chunk_id, doc_id, embedding, text, doc_name) "
+        "VALUES (?, ?, ?, ?, ?)",
+        [
+            (
+                f"{doc_id}:{i}",
+                doc_id,
+                sqlite_vec.serialize_float32(vector),
+                piece,
+                doc_name,
+            )
+            for i, (piece, vector) in enumerate(zip(pieces, vectors))
+        ],
+    )
+    conn.commit()
 
 
 def _identity_matches(meta: dict, config: ModelConfig | None) -> bool:
@@ -224,26 +251,62 @@ def _doc_path(kb_dir: Path, doc_id: str) -> Path:
     return path
 
 
-async def _load_store(
-    user_id: int, kb_id: str, embeddings
-) -> InMemoryVectorStore:
+def _conn(user_id: int, kb_id: str) -> sqlite3.Connection:
+    """Cached per-KB handle; callers must hold the KB lock."""
     key = (user_id, kb_id)
-    store = _store_cache.get(key)
-    if store is not None:
-        return store
-    path = _kb_dir(user_id, kb_id) / "index.json"
-    if path.is_file():
-        store = await asyncio.to_thread(
-            InMemoryVectorStore.load, str(path), embeddings
+    conn = _conn_cache.get(key)
+    if conn is None:
+        conn = sqlite3.connect(
+            _kb_dir(user_id, kb_id) / "vectors.db", check_same_thread=False
         )
-    else:
-        store = InMemoryVectorStore(embeddings)
-    _store_cache[key] = store
-    return store
+        conn.enable_load_extension(True)
+        sqlite_vec.load(conn)
+        conn.enable_load_extension(False)
+        _conn_cache[key] = conn
+    return conn
 
 
-def _evict_store(user_id: int, kb_id: str) -> None:
-    _store_cache.pop((user_id, kb_id), None)
+def _evict_conn(user_id: int, kb_id: str) -> None:
+    conn = _conn_cache.pop((user_id, kb_id), None)
+    if conn is not None:
+        conn.close()
+
+
+def _table_exists(conn: sqlite3.Connection) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'chunks'"
+        ).fetchone()
+        is not None
+    )
+
+
+def _delete_vectors(user_id: int, kb_id: str, doc_id: str) -> None:
+    conn = _conn(user_id, kb_id)
+    if _table_exists(conn):
+        conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
+        conn.commit()
+
+
+def _reset_vectors(user_id: int, kb_id: str) -> None:
+    """Drop the vec0 table so reindex can rebuild it at a new dimension."""
+    conn = _conn(user_id, kb_id)
+    conn.execute("DROP TABLE IF EXISTS chunks")
+    conn.commit()
+
+
+def _knn(
+    user_id: int, kb_id: str, query_vector: list[float], k: int
+) -> list[tuple]:
+    """Cosine top-k under the KB lock; distance = 1 - similarity."""
+    conn = _conn(user_id, kb_id)
+    if not _table_exists(conn):
+        return []
+    return conn.execute(
+        "SELECT text, doc_name, distance FROM chunks "
+        "WHERE embedding MATCH ? AND k = ? ORDER BY distance",
+        (sqlite_vec.serialize_float32(query_vector), k),
+    ).fetchall()
 
 
 def _splitter(max_tokens: int | None = None) -> RecursiveCharacterTextSplitter:
@@ -324,7 +387,7 @@ async def delete_base(user_id: int, kb_id: str) -> None:
     async with _locks[(user_id, kb_id)]:
         if not kb_dir.is_dir():
             raise HTTPException(status.HTTP_404_NOT_FOUND, "知识库不存在")
-        _evict_store(user_id, kb_id)
+        _evict_conn(user_id, kb_id)
         await asyncio.to_thread(shutil.rmtree, kb_dir)
 
 
@@ -428,9 +491,9 @@ async def _index_document(user_id: int, kb_id: str, doc_id: str) -> None:
             doc = _find_doc(meta, doc_id) if meta else None
             if doc is None:  # deleted while embedding
                 return
-            store = await _load_store(user_id, kb_id, embeddings)
-            _insert_vectors(store, doc_id, doc_name, pieces, vectors)
-            await asyncio.to_thread(store.dump, str(kb_dir / "index.json"))
+            await asyncio.to_thread(
+                _insert_vectors, user_id, kb_id, doc_id, doc_name, pieces, vectors
+            )
             doc["chunks"] = len(pieces)
             doc["status"] = "done"
             doc["error"] = None
@@ -455,20 +518,8 @@ async def delete_document(user_id: int, kb_id: str, doc_id: str) -> None:
         doc = _find_doc(meta, doc_id) if meta else None
         if doc is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "文档不存在")
-        path = kb_dir / "index.json"
-        if path.is_file():
-            # Deletion never embeds, so a placeholder Embeddings instance is
-            # enough to load the store even when no model config exists.
-            store = await _load_store(
-                user_id, kb_id, OpenAIEmbeddings(api_key="unused", model="unused")
-            )
-            ids = [i for i in store.store if i.startswith(f"{doc_id}:")]
-            if ids:
-                store.delete(ids)
-                await asyncio.to_thread(store.dump, str(path))
-            # The placeholder-embedding store must not stay cached: later
-            # indexing / retrieval needs the real model-bound instance.
-            _evict_store(user_id, kb_id)
+        if (kb_dir / "vectors.db").is_file():
+            await asyncio.to_thread(_delete_vectors, user_id, kb_id, doc_id)
         for file in (kb_dir / "files").glob(f"{doc_id}.*"):
             await asyncio.to_thread(file.unlink)
         meta["documents"] = [
@@ -499,7 +550,7 @@ async def reindex_base(db: AsyncSession, user_id: int, kb_id: str) -> None:
             doc["status"] = "indexing"
             doc["error"] = None
         _write_meta(kb_dir, meta)
-        _evict_store(user_id, kb_id)
+        _evict_conn(user_id, kb_id)
         _active_reindex.add((user_id, kb_id))
     _spawn(_reindex_all(user_id, kb_id))
 
@@ -518,7 +569,8 @@ async def _reindex_all(user_id: int, kb_id: str) -> None:
         if config is None:
             raise ValueError("Embedding 模型配置已被删除")
         embeddings = await asyncio.to_thread(_embeddings_for, config)
-        store = InMemoryVectorStore(embeddings)
+        async with lock:
+            await asyncio.to_thread(_reset_vectors, user_id, kb_id)
         for doc_id, doc_name in snapshot:
             # Embed outside the lock; only the insert + meta update hold it.
             try:
@@ -543,14 +595,13 @@ async def _reindex_all(user_id: int, kb_id: str) -> None:
                 doc = _find_doc(meta, doc_id) if meta else None
                 if doc is None:  # deleted during reindex
                     continue
-                _insert_vectors(store, doc_id, doc_name, pieces, vectors)
+                await asyncio.to_thread(
+                    _insert_vectors, user_id, kb_id, doc_id, doc_name, pieces, vectors
+                )
                 doc["chunks"] = len(pieces)
                 doc["status"] = "done"
                 doc["error"] = None
                 _write_meta(kb_dir, meta)
-        async with lock:
-            await asyncio.to_thread(store.dump, str(kb_dir / "index.json"))
-            _store_cache[(user_id, kb_id)] = store
     except Exception as exc:  # noqa: BLE001
         async with lock:
             meta = _read_meta(kb_dir)
@@ -588,6 +639,7 @@ async def search(
         metas = matched
     config = await get_embedding_config(db)
     hits: list[dict] = []
+    query_vector: list[float] | None = None
     for meta in metas:
         if not meta.get("documents"):
             continue
@@ -597,17 +649,22 @@ async def search(
                 "已跳过，请在知识库页面重建索引"
             )
             continue
-        embeddings = await asyncio.to_thread(_embeddings_for, config)
+        if query_vector is None:
+            # Embed outside the KB lock: network / ONNX work must not block
+            # concurrent uploads on this base. One embed serves all bases.
+            embeddings = await asyncio.to_thread(_embeddings_for, config)
+            query_vector = await embeddings.aembed_query(query)
         async with _locks[(user_id, meta["id"])]:
-            store = await _load_store(user_id, meta["id"], embeddings)
-            results = await store.asimilarity_search_with_score(query, k=k)
-        for doc, score in results:
+            rows = await asyncio.to_thread(
+                _knn, user_id, meta["id"], query_vector, k
+            )
+        for text, doc_name, distance in rows:
             hits.append(
                 {
                     "base": meta["name"],
-                    "document": doc.metadata.get("doc_name", "未知文档"),
-                    "text": doc.page_content,
-                    "score": round(float(score), 4),
+                    "document": doc_name or "未知文档",
+                    "text": text,
+                    "score": round(1.0 - float(distance), 4),
                 }
             )
     hits.sort(key=lambda h: h["score"], reverse=True)

@@ -4,6 +4,9 @@ pydantic>=2.8
 pydantic-settings>=2.4
 sqlalchemy>=2.0
 aiosqlite>=0.20
+# Ships a current SQLite (3.51) statically linked; app/__init__ swaps it in
+# for the stdlib sqlite3 (system lib is 3.37 on Ubuntu 22.04).
+pysqlite3-binary>=0.5.4
 alembic>=1.13
 greenlet>=3.0
 pyjwt>=2.9
@@ -17,6 +20,7 @@ langchain>=1.7
 langchain-openai>=1.8
 langchain-text-splitters>=1.2
 numpy>=2.0
+sqlite-vec>=0.1.9
 onnxruntime>=1.17
 tokenizers>=1.0
 pypdf>=5.0

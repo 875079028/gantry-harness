@@ -27,6 +27,7 @@ https://gitee.com/ai-agents/minimal-harness.git
 
 - **资源要求**：2 核 CPU / 2 GB 内存即可部署运行，轻量低耗。
 - **支持平台**：Linux、Windows、macOS、开发板（如树莓派等 ARM 设备）。
+- SQLite 3.51.1
 
 
 ## 环境要求
