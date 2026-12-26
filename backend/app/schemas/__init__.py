@@ -5,6 +5,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.models import (
+    DocStatus,
+    FileKind,
+    InputModality,
+    InterruptDecision,
+    McpTransport,
+    ModelKind,
+    PermissionMode,
+    ThinkingMode,
+)
+
 
 # ---------- auth ----------
 
@@ -13,14 +24,14 @@ NICKNAME_PATTERN = r"^[\u4e00-\u9fa5]{1,6}$"
 
 
 class RegisterRequest(BaseModel):
-    # Account is an email address; stored in the legacy `username` column.
+    # Account is an email address, stored in the `username` column.
     username: str = Field(max_length=64, pattern=r"^[\w.+-]+@[\w-]+(\.[\w-]+)+$")
     nickname: str = Field(pattern=NICKNAME_PATTERN)
     password: str = Field(min_length=6, max_length=128)
 
 
 class LoginRequest(BaseModel):
-    # No format check: legacy accounts (e.g. seeded admin) are not emails.
+    # No format check: the seeded admin account is not an email.
     username: str
     password: str
 
@@ -58,7 +69,7 @@ class TokenPair(BaseModel):
 
 
 class ModelConfigCreate(BaseModel):
-    kind: Literal["chat", "embedding", "image"]
+    kind: ModelKind
     name: str = Field(min_length=1, max_length=64)
     base_url: str = Field(min_length=1, max_length=255)
     api_key: str = Field(min_length=1)
@@ -66,10 +77,10 @@ class ModelConfigCreate(BaseModel):
     params_json: dict[str, Any] = Field(default_factory=dict)
     embed_dim: int | None = Field(default=None, ge=1)
     provider: str = Field(default="other", max_length=32)
-    input_modalities: list[Literal["text", "image"]] | None = None
+    input_modalities: list[InputModality] | None = None
     max_input_tokens: int | None = Field(default=None, ge=1)
     max_output_tokens: int | None = Field(default=None, ge=1)
-    thinking: Literal["default", "on", "off"] = "default"
+    thinking: ThinkingMode = ThinkingMode.DEFAULT
     is_default: bool = False
 
 
@@ -81,10 +92,10 @@ class ModelConfigUpdate(BaseModel):
     params_json: dict[str, Any] | None = None
     embed_dim: int | None = Field(default=None, ge=1)
     provider: str | None = Field(default=None, max_length=32)
-    input_modalities: list[Literal["text", "image"]] | None = None
+    input_modalities: list[InputModality] | None = None
     max_input_tokens: int | None = Field(default=None, ge=1)
     max_output_tokens: int | None = Field(default=None, ge=1)
-    thinking: Literal["default", "on", "off"] | None = None
+    thinking: ThinkingMode | None = None
     is_default: bool | None = None
 
 
@@ -92,7 +103,7 @@ class ModelConfigOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    kind: str
+    kind: ModelKind
     name: str
     base_url: str
     api_key_masked: str = ""  # populated by the API layer after decryption
@@ -100,10 +111,10 @@ class ModelConfigOut(BaseModel):
     params_json: dict[str, Any]
     embed_dim: int | None
     provider: str
-    input_modalities: list[str] | None
+    input_modalities: list[InputModality] | None
     max_input_tokens: int | None
     max_output_tokens: int | None
-    thinking: str
+    thinking: ThinkingMode
     is_default: bool
     created_at: datetime
     updated_at: datetime
@@ -137,13 +148,13 @@ class ModelTestResult(BaseModel):
 class ConversationCreate(BaseModel):
     title: str = Field(default="新对话", max_length=128)
     model_config_id: int | None = None
-    permission_mode: Literal["ask", "allow_all"] = "ask"
+    permission_mode: PermissionMode = PermissionMode.ASK
 
 
 class ConversationUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=128)
     model_config_id: int | None = None
-    permission_mode: Literal["ask", "allow_all"] | None = None
+    permission_mode: PermissionMode | None = None
 
 
 class ConversationOut(BaseModel):
@@ -152,7 +163,7 @@ class ConversationOut(BaseModel):
     id: int
     title: str
     model_config_id: int | None
-    permission_mode: str
+    permission_mode: PermissionMode
     created_at: datetime
     last_message_at: datetime | None
 
@@ -181,7 +192,7 @@ class AttachmentRef(BaseModel):
     id: str = Field(min_length=1, max_length=128)
     name: str = Field(default="", max_length=255)
     mime: str = Field(default="", max_length=128)
-    kind: Literal["image", "document"] = "document"
+    kind: FileKind = FileKind.DOCUMENT
 
 
 class UploadOut(BaseModel):
@@ -189,12 +200,12 @@ class UploadOut(BaseModel):
     name: str
     mime: str
     size: int
-    kind: str
+    kind: FileKind
 
 
 class ResumeRequest(BaseModel):
     interrupt_id: str
-    decision: Literal["approve", "reject", "edit", "answer"]
+    decision: InterruptDecision
     edited_args: dict[str, Any] | None = None
     answer: str | None = None
 
@@ -296,9 +307,6 @@ class SkillContentOut(BaseModel):
     content: str
 
 
-McpTransport = Literal["sse", "streamable_http"]
-
-
 class McpServerCreate(BaseModel):
     name: str = Field(min_length=1, max_length=64, pattern=r"^[\w.-]+$")
     transport: McpTransport
@@ -318,7 +326,7 @@ class McpServerOut(BaseModel):
 
     id: int
     name: str
-    transport: str
+    transport: McpTransport
     config_json: dict[str, Any]
     enabled: bool
     created_at: datetime
@@ -371,7 +379,7 @@ class KnowledgeDocOut(BaseModel):
     # Graph sidecar state; 0/None on bases with the graph disabled.
     triples: int = 0
     graph_error: str | None = None
-    status: Literal["pending", "indexing", "done", "error"]
+    status: DocStatus
     error: str | None = None
     created_at: str
 

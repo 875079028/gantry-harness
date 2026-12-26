@@ -11,9 +11,11 @@ import uuid
 from datetime import date
 from pathlib import Path
 
-from fastapi import HTTPException, UploadFile, status
+from fastapi import UploadFile
 
 from app.core.config import settings
+from app.core.exceptions import InvalidInput, NotFound, PayloadTooLarge
+from app.models import FileKind
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 DOCUMENT_EXTS = {".pdf", ".txt", ".md", ".docx"}
@@ -28,8 +30,28 @@ IMAGE_MIME = {
 }
 
 
-def file_kind(ext: str) -> str:
-    return "image" if ext in IMAGE_EXTS else "document"
+def file_kind(ext: str) -> FileKind:
+    return FileKind.IMAGE if ext in IMAGE_EXTS else FileKind.DOCUMENT
+
+
+async def read_upload(upload: UploadFile, limit_mb: int, *, empty_message: str) -> bytes:
+    """Read an upload to memory with a hard size cap.
+
+    Streams in chunks and aborts as soon as the limit is crossed, instead of
+    buffering an arbitrarily large body before the size check.
+    """
+    limit = limit_mb * 1024 * 1024
+    chunks: list[bytes] = []
+    size = 0
+    while chunk := await upload.read(1024 * 1024):
+        size += len(chunk)
+        if size > limit:
+            raise PayloadTooLarge(f"文件超过 {limit_mb}MB 限制")
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    if not data:
+        raise InvalidInput(empty_message)
+    return data
 
 
 async def save_upload(user_id: int, upload: UploadFile) -> dict:
@@ -37,27 +59,12 @@ async def save_upload(user_id: int, upload: UploadFile) -> dict:
     original = upload.filename or "file"
     ext = Path(original).suffix.lower()
     if ext not in ALLOWED_EXTS:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
+        raise InvalidInput(
             f"不支持的文件类型 {ext or '(无扩展名)'}，支持：图片(png/jpg/webp/gif) 与文档(pdf/txt/md/docx)",
         )
     kind = file_kind(ext)
-    limit_mb = settings.max_image_mb if kind == "image" else settings.max_document_mb
-    # Stream in chunks and abort as soon as the limit is crossed, instead of
-    # buffering an arbitrarily large body before the size check.
-    limit = limit_mb * 1024 * 1024
-    chunks: list[bytes] = []
-    size = 0
-    while chunk := await upload.read(1024 * 1024):
-        size += len(chunk)
-        if size > limit:
-            raise HTTPException(
-                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"文件超过 {limit_mb}MB 限制"
-            )
-        chunks.append(chunk)
-    data = b"".join(chunks)
-    if not data:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "文件为空")
+    limit_mb = settings.max_image_mb if kind == FileKind.IMAGE else settings.max_document_mb
+    data = await read_upload(upload, limit_mb, empty_message="文件为空")
 
     # Shard into YYYY/MM subdirectories so long-lived deployments don't end
     # up with thousands of files in one flat directory.
@@ -77,18 +84,17 @@ async def save_upload(user_id: int, upload: UploadFile) -> dict:
 def _user_file(user_id: int, file_id: str) -> Path:
     # file_id is a server-generated uuid + ext; reject anything path-like.
     if "/" in file_id or "\\" in file_id or ".." in file_id:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "非法附件引用")
+        raise InvalidInput("非法附件引用")
     root = settings.uploads_dir(user_id)
     path = root / file_id
     if path.is_file():
         return path
-    # New uploads live in YYYY/MM shards; scan them (legacy uploads from
-    # before sharding sit flat in the root and are served by the check above).
+    # Uploads live in YYYY/MM shards; scan them for the file.
     for shard in root.glob("????/??"):
         candidate = shard / file_id
         if candidate.is_file():
             return candidate
-    raise HTTPException(status.HTTP_404_NOT_FOUND, f"附件不存在：{file_id}")
+    raise NotFound(f"附件不存在：{file_id}")
 
 
 def extract_text(path: Path) -> str:
@@ -119,7 +125,7 @@ def build_message_content(
     doc_texts: list[str] = []
     for att in attachments:
         path = _user_file(user_id, att["id"])
-        if att.get("kind") == "image":
+        if att.get("kind") == FileKind.IMAGE:
             encoded = base64.b64encode(path.read_bytes()).decode()
             mime = att.get("mime") or IMAGE_MIME.get(path.suffix.lower(), "image/png")
             parts.append(

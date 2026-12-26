@@ -6,7 +6,6 @@ frontend rendering -- live and replayed history share the same block model.
 """
 
 import asyncio
-import copy
 import json
 import logging
 import re
@@ -14,7 +13,6 @@ from collections.abc import AsyncIterator
 from typing import Any
 from uuid import uuid4
 
-from fastapi import HTTPException, status
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 from sqlalchemy import func, select, update
@@ -23,9 +21,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.events import EventTranslator
 from app.agent.runs import MESSAGE_STATUS, TERMINAL_EVENT, RunHandle, RunManager
 from app.core.config import settings
+from app.core.exceptions import BadRequest, Conflict, InvalidInput, NotFound
 from app.db import SessionLocal
 from app.models import (
     Conversation,
+    FileKind,
     McpServer,
     Message,
     MessageRole,
@@ -60,9 +60,7 @@ async def resolve_chat_model(db: AsyncSession, conv: Conversation) -> ModelConfi
         )
     )
     if config is None:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, "请先在设置中添加对话模型并设为默认"
-        )
+        raise BadRequest("请先在设置中添加对话模型并设为默认")
     return config
 
 
@@ -172,9 +170,6 @@ def _extract_interrupts(state: Any) -> list[Any]:
 
 
 _RECURSION_LIMIT_RE = re.compile(r"Recursion limit of (\d+)")
-# Frontend-synthesized card id for a run that ended with the step-limit error
-# before a pause could be recorded (older backend, failed pause, restart).
-_LEGACY_INTERRUPT_RE = re.compile(r"legacy-(\d+)")
 
 
 def _is_recursion_error(exc: BaseException) -> bool:
@@ -269,15 +264,14 @@ async def start_chat(
     # not be separated by awaits, or concurrent sends leave orphan messages.
     async with manager.lock(conv.id):
         if manager.get_active(conv.id) is not None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "当前对话正在回答中")
+            raise Conflict("当前对话正在回答中")
         model_config = await resolve_chat_model(db, conv)
         # Gate image input by the model's declared modalities (None = text+image).
         modalities = model_config.input_modalities or ["text", "image"]
         if "image" not in modalities and any(
-            a.kind == "image" for a in attachments or []
+            a.kind == FileKind.IMAGE for a in attachments or []
         ):
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT,
+            raise InvalidInput(
                 f"当前模型「{model_config.name}」不支持图片输入，请移除图片或更换模型",
             )
         agent = await _get_agent(db, factory, user, conv, model_config, permission_mode)
@@ -378,102 +372,6 @@ async def _cancel_recursion_pause(
     await handle.finish(RunStatus.STOPPED)
 
 
-async def _resume_legacy_recursion(
-    factory: Any,
-    manager: RunManager,
-    db: AsyncSession,
-    user: User,
-    conv: Conversation,
-    body: ResumeRequest,
-    message_id: int,
-) -> RunHandle:
-    """Continue / cancel a run that ended with the step-limit error (older
-    backend, failed pause, restart). The LangGraph checkpoint still holds the
-    pending super-steps, so resume it like the live pause card would."""
-    msg = await db.get(Message, message_id)
-    match = _RECURSION_LIMIT_RE.search(msg.error or "") if msg else None
-    if (
-        msg is None
-        or msg.conversation_id != conv.id
-        or msg.role != MessageRole.ASSISTANT
-        or msg.status != MessageStatus.ERROR
-        or match is None
-    ):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "审批请求不存在或已处理")
-    # The stream applies events to the conversation's last assistant message,
-    # and newer turns have moved the checkpoint on anyway.
-    latest_id = await db.scalar(
-        select(Message.id)
-        .where(Message.conversation_id == conv.id)
-        .order_by(Message.seq.desc())
-        .limit(1)
-    )
-    if latest_id != msg.id:
-        raise HTTPException(status.HTTP_409_CONFLICT, "该轮之后已有新消息，无法从断点继续")
-
-    model_config = await resolve_chat_model(db, conv)
-    agent = await _get_agent(db, factory, user, conv, model_config)
-    graph_config = {
-        "configurable": {"thread_id": thread_id(user.id, conv.id)},
-        "recursion_limit": settings.recursion_limit,
-    }
-    if body.decision == "approve":
-        state = await agent.aget_state(graph_config)
-        if not getattr(state, "next", None):
-            raise HTTPException(status.HTTP_409_CONFLICT, "该轮已无可继续的进度")
-
-    # deepcopy: EventTranslator mutates block dicts in place; sharing them with
-    # the loaded ORM value would confuse SQLAlchemy's change detection.
-    translator = EventTranslator(
-        copy.deepcopy(msg.blocks_json or []),
-        workspace=settings.workspace_dir(user.id),
-        activity=lambda: manager.user_activity(user.id, conv.id),
-    )
-    translator.add_recursion_limit(body.interrupt_id, int(match.group(1)))
-    translator.resolve_interrupt(body.interrupt_id, body.decision)
-    run = await db.scalar(
-        select(Run).where(Run.message_id == msg.id).order_by(Run.id.desc()).limit(1)
-    )
-    if run is None:
-        run = Run(
-            conversation_id=conv.id,
-            user_id=user.id,
-            message_id=msg.id,
-            status=RunStatus.RUNNING,
-        )
-        db.add(run)
-        await db.commit()
-    handle = RunHandle(
-        run_id=run.id, conversation_id=conv.id, message_id=msg.id, user_id=user.id
-    )
-    handle.finalize = _make_finalize(handle, translator)
-    manager.register(handle)
-    # The original live buffer is gone: seed this handle so an SSE (re)attach
-    # replays the whole message, not just the continued segment.
-    for event_type, event_payload in translator.replay_events():
-        handle.publish(event_type, event_payload)
-    if body.decision != "approve":
-        await handle.finish(RunStatus.STOPPED)
-        return handle
-    async with SessionLocal() as db2:
-        await db2.execute(
-            update(Message)
-            .where(Message.id == msg.id)
-            .values(status=MessageStatus.RUNNING)
-        )
-        await db2.execute(
-            update(Run)
-            .where(Run.id == run.id)
-            .values(status=RunStatus.RUNNING, error=None, ended_at=None)
-        )
-        await db2.commit()
-    # Continue from the checkpoint's pending steps; no new input.
-    handle.task = asyncio.create_task(
-        _produce(handle, agent, None, graph_config, translator)
-    )
-    return handle
-
-
 async def resume_run(
     factory: Any,
     manager: RunManager,
@@ -484,21 +382,14 @@ async def resume_run(
 ) -> RunHandle:
     async with manager.lock(conv.id):
         handle = manager.get_active(conv.id)
-        if handle is None:
-            legacy = _LEGACY_INTERRUPT_RE.fullmatch(body.interrupt_id)
-            if legacy is not None:
-                return await _resume_legacy_recursion(
-                    factory, manager, db, user, conv, body, int(legacy.group(1))
-                )
-            raise HTTPException(status.HTTP_409_CONFLICT, "当前没有等待回答的请求")
-        if handle.status != RunStatus.WAITING_USER:
-            raise HTTPException(status.HTTP_409_CONFLICT, "当前没有等待回答的请求")
+        if handle is None or handle.status != RunStatus.WAITING_USER:
+            raise Conflict("当前没有等待回答的请求")
         # The old task is done; clear it so stop() during the rebuild window
         # finalizes directly instead of "cancelling" a finished task.
         handle.task = None
         payload = handle.pending_interrupts.get(body.interrupt_id)
         if payload is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "审批请求不存在或已处理")
+            raise NotFound("审批请求不存在或已处理")
 
         if payload["kind"] == "recursion_limit":
             if body.decision != "approve":
@@ -543,7 +434,7 @@ async def resume_run(
         agent = await _get_agent(db, factory, user, conv, model_config)
         if not handle.active:
             # stop() finalized the run while the agent was being rebuilt.
-            raise HTTPException(status.HTTP_409_CONFLICT, "回答已停止")
+            raise Conflict("回答已停止")
 
         translator.resolve_interrupt(
             body.interrupt_id, body.decision, body.answer

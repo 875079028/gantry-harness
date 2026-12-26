@@ -43,7 +43,8 @@ async def load_enabled_tool_groups(servers: list[McpServer]) -> dict[str, list]:
     connect timeouts. Empty groups (unavailable servers) are omitted."""
 
     async def _load(server: McpServer) -> list:
-        if server.transport == "stdio":  # 存量 stdio 记录不再加载
+        # stdio 协议已禁用；库中若有使用它的记录则跳过加载。
+        if server.transport == "stdio":
             log.warning("MCP server '%s' uses disabled stdio transport, skipped", server.name)
             return []
         try:
@@ -56,11 +57,6 @@ async def load_enabled_tool_groups(servers: list[McpServer]) -> dict[str, list]:
 
     groups = await asyncio.gather(*(_load(s) for s in servers))
     return {s.name: g for s, g in zip(servers, groups) if g}
-
-
-async def load_enabled_tools(servers: list[McpServer]) -> list:
-    groups = await load_enabled_tool_groups(servers)
-    return [tool for group in groups.values() for tool in group]
 
 
 def _tool_info(tool: Any) -> McpToolInfo:

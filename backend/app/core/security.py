@@ -1,7 +1,6 @@
 """Password hashing (Argon2) and JWT helpers."""
 
 import secrets
-import uuid
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -59,7 +58,6 @@ def create_token(user_id: int, token_type: TokenType) -> str:
         "type": token_type,
         "iat": now,
         "exp": expire,
-        "jti": uuid.uuid4().hex,
     }
     return jwt.encode(payload, jwt_secret(), algorithm="HS256")
 

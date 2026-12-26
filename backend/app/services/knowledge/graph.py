@@ -16,8 +16,9 @@ the per-KB vectors.db, next to the vec0 chunk table:
         document deletion an exact DELETE.
 
 The module is connection-based and never touches KB locks or meta.json:
-services.knowledge owns locks and orchestration and calls in under the lock
-via asyncio.to_thread - the same contract as the vec0 helpers.
+the package's ingest / retrieval modules own locks and orchestration and
+call in under the lock via asyncio.to_thread - the same contract as the
+vec0 helpers.
 """
 
 import asyncio

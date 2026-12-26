@@ -64,9 +64,8 @@ export function openStream(opts: StreamOptions): void {
       finish();
     },
     onerror(err) {
-      // onError first: its reattach guard checks streamConvId, which
-      // onClose (inside finish) clears -- the old order made the guard
-      // always fail and swallowed every resume failure silently.
+      // onError 先于 onClose 触发：其重连守卫检查 streamConvId，而 onClose
+      // （在 finish 内）会将其清空，顺序反了会让守卫永远失败。
       onError(err instanceof Error ? err.message : '连接中断');
       finish();
       throw err; // stop fetch-event-source's auto-retry; reattach is explicit

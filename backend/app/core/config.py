@@ -4,7 +4,6 @@ Secrets (JWT signing key, Fernet key) are auto-generated on first run and
 persisted under the data directory so tokens survive restarts.
 """
 
-from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -91,11 +90,5 @@ class Settings(BaseSettings):
         return self.data_dir / "uploads" / str(user_id)
 
 
-@lru_cache
-def get_settings() -> Settings:
-    settings = Settings()
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
-    return settings
-
-
-settings = get_settings()
+settings = Settings()
+settings.data_dir.mkdir(parents=True, exist_ok=True)

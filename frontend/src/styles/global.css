@@ -500,6 +500,8 @@ body {
   align-items: center;
   justify-content: center;
   gap: 8px;
+  /* 窄屏下提示卡片换行后会铺满整行，留出与输入区一致的水平留白。 */
+  padding: 0 24px;
   color: #6b7280;
 }
 
@@ -543,6 +545,10 @@ body {
 /* 手机端 Sender：单行 flex 被 prefix 控件挤压，输入框又窄又高。
    改为两行：输入框独占首行，附件/权限控件与发送按钮居次行。PC 端不受影响。 */
 @media (max-width: 768px) {
+  .chat-empty {
+    padding: 0 12px;
+  }
+
   .chat-input {
     padding: 8px 12px 12px;
   }

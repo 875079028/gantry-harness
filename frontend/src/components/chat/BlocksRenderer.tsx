@@ -595,7 +595,7 @@ function ProcessGroup({
   embedded?: boolean;
 }) {
   const tail = blocks[blocks.length - 1];
-  // 流式时跟随最新节点展开，等价旧版 Think 的 defaultExpanded={live}。
+  // 流式时跟随最新节点展开。
   const followId = streaming && tail.type === 'reasoning' ? tail.id : undefined;
   const [expandedKeys, setExpandedKeys] = useState<string[]>(() =>
     followId ? [followId] : [],

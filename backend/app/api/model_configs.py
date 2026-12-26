@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.crypto import decrypt_secret, encrypt_secret, mask_secret
 from app.core.deps import get_current_user, require_admin
 from app.db import get_db
-from app.models import Conversation, ModelConfig, User
+from app.models import Conversation, ModelConfig, ModelKind, User
 from app.schemas import (
     LocalModelOut,
     ModelConfigCreate,
@@ -90,7 +90,7 @@ async def create_config(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
-    if body.kind == "embedding" and body.embed_dim is None:
+    if body.kind == ModelKind.EMBEDDING and body.embed_dim is None:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "Embedding 模型必须填写向量维度"
         )

@@ -1,5 +1,6 @@
 import {
   ApiOutlined,
+  BellOutlined,
   BookOutlined,
   ClockCircleOutlined,
   CodeOutlined,
@@ -44,6 +45,7 @@ const MENU_ITEMS = [
   { key: '/skills', icon: <ThunderboltOutlined />, label: '技能包' },
   { key: '/mcp', icon: <ApiOutlined />, label: '连接器' },
   { key: '/knowledge', icon: <BookOutlined />, label: '知识库' },
+  { key: '/notifications', icon: <BellOutlined />, label: '消息通知' },
   { key: '/settings', icon: <SettingOutlined />, label: '设置' },
 ];
 
@@ -96,7 +98,7 @@ export default function AppLayout() {
   useEffect(() => {
     let alive = true;
     const fetchUsage = () =>
-      void api<UsageStats>('/files/usage')
+      void api<UsageStats>('/system/usage')
         .then((data) => {
           if (alive) setUsage(data);
         })

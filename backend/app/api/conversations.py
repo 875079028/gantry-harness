@@ -28,6 +28,7 @@ from app.schemas import (
     ResumeRequest,
     RunOut,
 )
+from app.schemas.blocks import Block
 from app.services.chat import (
     resume_run,
     sse_events,
@@ -174,7 +175,7 @@ async def delete_conversation(
             pass
 
 
-def _slim_history_blocks(blocks: list[dict] | None) -> list[dict] | None:
+def _slim_history_blocks(blocks: list[Block] | None) -> list[Block] | None:
     """Cap oversized tool args / reasoning text in history payloads.
 
     Tool results are already stored as previews; the remaining weight comes

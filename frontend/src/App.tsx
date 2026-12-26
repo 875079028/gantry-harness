@@ -6,6 +6,7 @@ import ChatPage from './pages/chat/ChatPage';
 import KnowledgePage from './pages/KnowledgePage';
 import LoginPage from './pages/LoginPage';
 import McpPage from './pages/McpPage';
+import NotificationsPage from './pages/NotificationsPage';
 import SettingsPage from './pages/SettingsPage';
 import SkillsPage from './pages/SkillsPage';
 import TasksPage from './pages/TasksPage';
@@ -55,6 +56,7 @@ export default function App() {
         <Route path="/skills" element={<SkillsPage />} />
         <Route path="/mcp" element={<McpPage />} />
         <Route path="/knowledge" element={<KnowledgePage />} />
+        <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

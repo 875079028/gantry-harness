@@ -213,33 +213,12 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
         return effective
 
     def execute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
-        if not command or not isinstance(command, str):
-            return ExecuteResponse(
-                output="Error: Command must be a non-empty string.", exit_code=1
-            )
-        effective = self._validated_timeout(timeout)
-        token = uuid.uuid4().hex
-        try:
-            self._ensure_container()
-            proc = subprocess.run(
-                self._exec_argv(command, token),
-                capture_output=True, text=True, errors="replace",
-                stdin=subprocess.DEVNULL, timeout=effective,
-            )
-            if self._recover_exhausted(proc.returncode, proc.stderr):
-                proc = subprocess.run(
-                    self._exec_argv(command, token),
-                    capture_output=True, text=True, errors="replace",
-                    stdin=subprocess.DEVNULL, timeout=effective,
-                )
-        except subprocess.TimeoutExpired as e:
-            self._kill_group(token)
-            return self._timeout_response(effective, e.output or "", e.stderr or "")
-        except Exception as e:  # noqa: BLE001  # surface as tool error, not a crash
-            return ExecuteResponse(
-                output=f"Error executing command ({type(e).__name__}): {e}", exit_code=1
-            )
-        return self._response(proc.stdout, proc.stderr, proc.returncode)
+        """Sync entry point required by SandboxBackendProtocol.
+
+        The agent runtime is fully async and goes through ``aexecute``; this
+        wrapper serves synchronous callers (no running event loop).
+        """
+        return asyncio.run(self.aexecute(command, timeout=timeout))
 
     async def aexecute(
         self, command: str, *, timeout: int | None = None

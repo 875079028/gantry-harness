@@ -12,6 +12,7 @@ from typing import Any
 
 from app.agent.snapshot import diff_snapshot, snapshot_workspace
 from app.core.config import settings
+from app.schemas.blocks import Block, GeneratedFile
 
 PLAN_TOOL = "write_todos"
 SUBAGENT_TOOL = "task"
@@ -20,7 +21,7 @@ EXECUTE_TOOL = "execute"
 WRITE_TOOLS = ("write_file", "edit_file")
 
 
-def _file_ref(virtual_path: str) -> dict | None:
+def _file_ref(virtual_path: str) -> GeneratedFile | None:
     """Virtual agent path (/workspace/out/a.png) -> file space reference."""
     for root in ("workspace", "uploads"):
         prefix = f"/{root}/"
@@ -34,11 +35,11 @@ def _file_ref(virtual_path: str) -> dict | None:
 class EventTranslator:
     def __init__(
         self,
-        blocks: list[dict] | None = None,
+        blocks: list[Block] | None = None,
         workspace: Path | None = None,
         activity: Callable[[], tuple[int, bool]] | None = None,
     ) -> None:
-        self.blocks: list[dict] = list(blocks or [])
+        self.blocks: list[Block] = list(blocks or [])
         self.usage: dict[str, int] = {
             "input_tokens": 0,
             "output_tokens": 0,
@@ -73,7 +74,7 @@ class EventTranslator:
 
     # ---------- block helpers ----------
 
-    def _new_block(self, block_type: str, **fields: Any) -> dict:
+    def _new_block(self, block_type: str, **fields: Any) -> Block:
         block = {"id": f"b{len(self.blocks) + 1}", "type": block_type, **fields}
         if self._current_parent is not None:
             block["parent_block_id"] = self._current_parent["id"]
@@ -100,7 +101,7 @@ class EventTranslator:
             return "模型输出达到长度上限，未生成有效内容。请重试或在模型设置中调大输出长度。"
         return "模型未返回任何内容，可能触发了内容安全过滤或服务临时异常。请稍后重试或换个问法。"
 
-    def add_notice(self, text: str) -> dict:
+    def add_notice(self, text: str) -> Block:
         return self._new_block("notice", text=text)
 
     def mark_unfinished(
@@ -489,91 +490,3 @@ class EventTranslator:
                 block["decision"] = decision
                 if detail:
                     block["answer"] = detail
-
-    # ---------- replay ----------
-
-    def replay_events(self) -> list[tuple[str, dict]]:
-        """Events that rebuild the current blocks on the frontend.
-
-        Used when a run is resumed without its original live buffer (a legacy
-        step-limit error): seeding the new handle with these makes an SSE
-        (re)attach replay the whole message, not just the continued segment.
-        """
-        out: list[tuple[str, dict]] = []
-        for b in self.blocks:
-            kind = b["type"]
-            if kind in ("reasoning", "text"):
-                if b.get("text"):
-                    out.append(
-                        (
-                            "reasoning_delta" if kind == "reasoning" else "content_delta",
-                            {"block_id": b["id"], "text": b["text"]},
-                        )
-                    )
-            elif kind == "notice":
-                out.append(("notice", {"block_id": b["id"], "text": b["text"]}))
-            elif kind == "tool":
-                out.append(
-                    (
-                        "tool_call_start",
-                        {
-                            "block_id": b["id"],
-                            "tool_call_id": b.get("tool_call_id", ""),
-                            "name": b["name"],
-                            "kind": b.get("kind", "tool"),
-                            "args": b.get("args") or {},
-                        },
-                    )
-                )
-                if b.get("status") != "running":
-                    out.append(self._end_event(b))
-            elif kind == "subagent":
-                out.append(
-                    (
-                        "subagent_start",
-                        {
-                            "block_id": b["id"],
-                            "name": b["name"],
-                            "description": b.get("description", ""),
-                        },
-                    )
-                )
-                if b.get("status") != "running":
-                    out.append(self._end_event(b))
-            elif kind == "plan":
-                out.append(
-                    ("plan_update", {"block_id": b["id"], "todos": b.get("todos") or []})
-                )
-            elif kind == "interrupt":
-                # Card fields only; resolution state travels as its own event.
-                payload = {
-                    k: v
-                    for k, v in b.items()
-                    if k not in ("id", "type", "parent_block_id", "resolved", "decision", "answer")
-                }
-                out.append(("interrupt", payload))
-                if b.get("resolved"):
-                    out.append(
-                        (
-                            "interrupt_resolved",
-                            {
-                                "interrupt_id": b["interrupt_id"],
-                                "decision": b.get("decision"),
-                                "answer": b.get("answer"),
-                            },
-                        )
-                    )
-        return out
-
-    @staticmethod
-    def _end_event(b: dict) -> tuple[str, dict]:
-        # tool cards and subagent cards share the same closing event.
-        payload = {
-            "block_id": b["id"],
-            "status": b.get("status", "ok"),
-            "result_summary": b.get("result", ""),
-            "duration_ms": b.get("duration_ms", 0),
-        }
-        if b.get("files"):
-            payload["files"] = b["files"]
-        return ("tool_call_end", payload)

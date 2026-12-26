@@ -30,7 +30,7 @@ async def test_model(config: ModelConfig) -> ModelTestResult:
                 detail=detail,
             )
 
-        if config.kind == "image":
+        if config.kind == ModelKind.IMAGE:
             # Reserved kind: config storage only, no generation call yet.
             return ModelTestResult(
                 ok=False,

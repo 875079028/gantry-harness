@@ -5,6 +5,7 @@ managed by LangGraph itself, not here.
 """
 
 from datetime import datetime
+from enum import StrEnum
 
 from sqlalchemy import (
     JSON,
@@ -22,46 +23,71 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 
 
-class Role:
+class Role(StrEnum):
     ADMIN = "admin"
     MEMBER = "member"
 
 
-class ModelKind:
+class ModelKind(StrEnum):
     CHAT = "chat"
     EMBEDDING = "embedding"
     # Reserved: config CRUD only, generation feature not implemented yet.
     IMAGE = "image"
 
 
-class PermissionMode:
+class ThinkingMode(StrEnum):
+    """Per-model thinking toggle; maps to provider-specific request params."""
+
+    DEFAULT = "default"
+    ON = "on"
+    OFF = "off"
+
+
+class InputModality(StrEnum):
+    TEXT = "text"
+    IMAGE = "image"
+
+
+class PermissionMode(StrEnum):
     ASK = "ask"
     ALLOW_ALL = "allow_all"
 
 
-class MessageRole:
+class MessageRole(StrEnum):
     USER = "user"
     ASSISTANT = "assistant"
 
 
-class MessageStatus:
+class MessageStatus(StrEnum):
     RUNNING = "running"
     DONE = "done"
     STOPPED = "stopped"
     ERROR = "error"
 
 
-class RunStatus:
+class RunStatus(StrEnum):
     RUNNING = "running"
     WAITING_USER = "waiting_user"
     DONE = "done"
     STOPPED = "stopped"
     ERROR = "error"
 
-    ACTIVE = (RUNNING, WAITING_USER)
+
+# A tuple assigned in a StrEnum body would become a member, so ACTIVE is
+# attached after the class: statuses that keep a run occupying its slot.
+RunStatus.ACTIVE = (RunStatus.RUNNING, RunStatus.WAITING_USER)
 
 
-class ScheduledTaskStatus:
+class InterruptDecision(StrEnum):
+    """User's answer to a pending interrupt card."""
+
+    APPROVE = "approve"
+    REJECT = "reject"
+    EDIT = "edit"
+    ANSWER = "answer"
+
+
+class ScheduledTaskStatus(StrEnum):
     """Summary of a task's latest trigger, shown on the task card."""
 
     DONE = "done"
@@ -70,12 +96,31 @@ class ScheduledTaskStatus:
     WAITING_USER = "waiting_user"  # run paused on an approval / question
 
 
+class McpTransport(StrEnum):
+    SSE = "sse"
+    STREAMABLE_HTTP = "streamable_http"
+
+
+class FileKind(StrEnum):
+    IMAGE = "image"
+    DOCUMENT = "document"
+
+
+class DocStatus(StrEnum):
+    """Indexing lifecycle of a knowledge-base document."""
+
+    PENDING = "pending"
+    INDEXING = "indexing"
+    DONE = "done"
+    ERROR = "error"
+
+
 class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    # Login account: an email address for new registrations (legacy admin may
-    # hold a plain name; login does not enforce the format).
+    # Login account: an email address for registrations; the seeded admin
+    # may hold a plain name (login does not enforce the format).
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     nickname: Mapped[str] = mapped_column(String(32), default="", server_default="")
     password_hash: Mapped[str] = mapped_column(String(255))
@@ -104,9 +149,8 @@ class ModelConfig(Base):
     # Context window; feeds the model profile so summarization uses fractions.
     max_input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # default = follow model; on/off inject provider-specific thinking params.
     thinking: Mapped[str] = mapped_column(
-        String(16), default="default", server_default="default"
+        String(16), default=ThinkingMode.DEFAULT, server_default="default"
     )
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))

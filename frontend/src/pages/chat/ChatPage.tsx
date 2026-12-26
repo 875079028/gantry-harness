@@ -103,7 +103,7 @@ const AssistantBubble = memo(function AssistantBubble({ msg }: { msg: Message })
   const blocks = msg.blocks_json ?? [];
   // 流式中只有最后一条消息的 status 是 running，无需从列表层传 live 标记。
   const live = msg.status === 'running';
-  // 步数上限中止的回答由超限卡片（继续 / 取消）呈现，不再显示原始报错行。
+  // 步数上限中止的回答由超限卡片（继续 / 取消）呈现。
   const hasLimitCard = blocks.some(
     (b) => b.type === 'interrupt' && b.kind === 'recursion_limit',
   );
@@ -223,7 +223,7 @@ export default function ChatPage() {
   const defaultModel = models.find((m) => m.is_default);
   const currentModelId = active?.model_config_id ?? draftModelConfigId ?? defaultModel?.id;
   const currentModel = models.find((m) => m.id === currentModelId);
-  // null = legacy config without declared modalities; keep image support.
+  // null = 该配置未声明输入类型，按文本+图片处理。
   const supportsImage = (currentModel?.input_modalities ?? ['text', 'image']).includes('image');
   const permissionMode: PermissionMode = active?.permission_mode ?? draftPermissionMode;
 

@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { ApiError, api } from '../api/client';
-import { openStream } from '../api/sse';
 import type {
   Block,
   Conversation,
@@ -11,13 +10,15 @@ import type {
   SSEEnvelope,
   UploadedFile,
 } from '../api/types';
+import { settleLoadedMessage, settleRunningBlocks } from '../utils/blocks';
+import { StreamSession } from './streamSession';
 
 export type RunStatus = 'idle' | 'running' | 'waiting_user';
 
 const CONV_PAGE_SIZE = 20;
 const MSG_PAGE_SIZE = 20;
 
-interface ChatState {
+export interface ChatState {
   conversations: Conversation[];
   convHasMore: boolean;
   convLoading: boolean;
@@ -59,343 +60,200 @@ interface ChatState {
   newChat: () => void;
 }
 
-let controller: AbortController | null = null;
-let streamConvId: number | null = null;
-// Highest event seq applied by the current stream. Every (re)subscribe replays
-// the run's FULL event buffer; comparing against this lets resume / reattach
-// skip already-applied events instead of resetting the message (the reset
-// collapses its height and makes the chat page re-scroll from the top).
-let streamLastSeq = 0;
-
-// Streaming text deltas are buffered and flushed at most every 100ms: a
-// per-token set() re-renders the whole live message (Markdown re-parse is
-// O(text length)), which janks the entire page on long answers. Structural
-// events flush the buffer first so block ordering is preserved.
-const TEXT_FLUSH_MS = 100;
-let pendingText = new Map<string, { type: 'reasoning' | 'text'; text: string }>();
-let flushTimer: number | null = null;
-
-type SetState = (fn: (s: ChatState) => Partial<ChatState>) => void;
-
-function discardPendingText() {
-  if (flushTimer !== null) {
-    window.clearTimeout(flushTimer);
-    flushTimer = null;
-  }
-  pendingText.clear();
-}
-
-/** Append all buffered delta text to the last assistant message in one set(). */
-function flushPendingText(set: SetState) {
-  if (flushTimer !== null) {
-    window.clearTimeout(flushTimer);
-    flushTimer = null;
-  }
-  if (pendingText.size === 0) return;
-  const entries = [...pendingText.entries()];
-  pendingText.clear();
-  set((s) => {
-    const messages = [...s.messages];
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role !== 'assistant') continue;
-      let blocks = messages[i].blocks_json ?? [];
-      for (const [blockId, { type, text }] of entries) {
-        const idx = blocks.findIndex((b) => b.id === blockId);
-        if (idx >= 0) {
-          const block = blocks[idx];
-          if (block.type === 'reasoning' || block.type === 'text') {
-            blocks = [...blocks];
-            blocks[idx] = { ...block, text: block.text + text };
-          }
-        } else {
-          blocks = [...blocks, { id: blockId, type, text } as Block];
-        }
-      }
-      messages[i] = { ...messages[i], blocks_json: blocks };
-      break;
-    }
-    return { messages };
-  });
-}
-
-function closeCurrentStream() {
-  controller?.abort();
-  controller = null;
-  streamConvId = null;
-  // Buffered text belongs to the outgoing stream's message; dropping the
-  // stream (switch / new chat / settle) must not leak it into the next one.
-  discardPendingText();
-}
-
-/** Terminal run: close running cards, demote in-progress todos to pending
- *  and expire unanswered interrupt cards (their buttons would only 409). */
-function settleRunningBlocks(blocks: Block[], status: 'stopped' | 'error'): Block[] {
-  return blocks.map((b) => {
-    if (b.type === 'interrupt' && !b.resolved) {
-      // stopped = the user ended the run; error = it died with the card pending.
-      return {
-        ...b,
-        resolved: true,
-        decision: status === 'stopped' ? 'cancelled' : 'expired',
-      } as Block;
-    }
-    if ((b.type === 'tool' || b.type === 'subagent') && b.status === 'running') {
-      return { ...b, status } as Block;
-    }
-    if (b.type === 'plan' && b.todos.some((t) => t.status === 'in_progress')) {
-      return {
-        ...b,
-        todos: b.todos.map((t) =>
-          t.status === 'in_progress' ? { ...t, status: 'pending' } : t,
-        ),
-      } as Block;
-    }
-    return b;
-  });
-}
-
-/** Terminal messages reloaded from the backend may still carry running
- *  blocks or pending interrupts when their run died without terminal events
- *  (e.g. backend restart): settle them against the message's own status. */
-function settleLoadedMessage(m: Message): Message {
-  if (m.status !== 'error' && m.status !== 'stopped') return m;
-  const blocks = m.blocks_json;
-  if (!blocks) return m;
-  return { ...m, blocks_json: settleRunningBlocks(blocks, m.status) };
-}
-
-const LEGACY_RECURSION_RE = /Recursion limit of (\d+)/;
-
-/** Runs that ended with the step-limit error (older backend, failed pause)
- *  still hold pending work in their checkpoint: surface them as the continue /
- *  cancel card. Only the conversation's latest message can continue; earlier
- *  ones show the same card closed as 已中止. A card the backend already
- *  recorded (e.g. cancelled earlier) wins over synthesis. */
-function withLegacyRecursionCard(m: Message, isLast: boolean): Message {
-  const match = LEGACY_RECURSION_RE.exec(m.error ?? '');
-  if (m.status !== 'error' || !match) return m;
-  const blocks = m.blocks_json ?? [];
-  if (blocks.some((b) => b.type === 'interrupt' && b.kind === 'recursion_limit')) return m;
-  return { ...m, blocks_json: [...blocks, legacyRecursionCard(m, Number(match[1]), blocks, isLast)] };
-}
-
-function legacyRecursionCard(m: Message, limit: number, blocks: Block[], continuable: boolean): Block {
-  return {
-    id: `intr-legacy-${m.id}`,
-    type: 'interrupt',
-    interrupt_id: `legacy-${m.id}`,
-    kind: 'recursion_limit',
-    limit,
-    tool_calls: blocks.filter((b) => b.type === 'tool').length,
-    // Newer turns moved the checkpoint on: this one can only be shown closed.
-    resolved: !continuable,
-    ...(continuable ? {} : { decision: 'aborted' }),
-  } as Block;
-}
-
-/** Apply one SSE event to the last assistant message of the active conversation. */
-function applyEvent(
-  set: (fn: (s: ChatState) => Partial<ChatState>) => void,
-  get: () => ChatState,
-  convId: number,
-  ev: SSEEnvelope,
-) {
-  if (get().activeId !== convId || streamConvId !== convId) return;
-  // Buffer replay re-delivers events this stream already applied: skip them.
-  if (ev.seq <= streamLastSeq) return;
-  streamLastSeq = ev.seq;
-
-  const patchAssistant = (fn: (m: Message) => Message) => {
-    set((s) => {
-      const messages = [...s.messages];
-      for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i].role === 'assistant') {
-          messages[i] = fn(messages[i]);
-          break;
-        }
-      }
-      return { messages };
-    });
-  };
-
-  const patchBlocks = (fn: (blocks: Block[]) => Block[]) => {
-    patchAssistant((m) => ({ ...m, blocks_json: fn(m.blocks_json ?? []) }));
-  };
-
-  const patchBlock = (blockId: string, patch: Partial<Block>) => {
-    patchBlocks((blocks) =>
-      blocks.map((b) => (b.id === blockId ? ({ ...b, ...patch } as Block) : b)),
-    );
-  };
-
-  if (ev.type === 'reasoning_delta' || ev.type === 'content_delta') {
-    const type = ev.type === 'reasoning_delta' ? 'reasoning' : 'text';
-    const prev = pendingText.get(ev.payload.block_id);
-    if (prev) prev.text += ev.payload.text;
-    else pendingText.set(ev.payload.block_id, { type, text: ev.payload.text });
-    if (flushTimer === null) {
-      flushTimer = window.setTimeout(() => {
-        flushTimer = null;
-        flushPendingText(set);
-      }, TEXT_FLUSH_MS);
-    }
-    return;
-  }
-  // Structural events (tool cards, interrupts, terminal states...) must land
-  // after the text streamed so far: flush the buffer before applying them.
-  flushPendingText(set);
-
-  switch (ev.type) {
-    case 'run_started':
-      set(() => ({ runStatus: 'running' }));
-      patchAssistant((m) => ({ ...m, id: ev.payload.message_id }));
-      break;
-    case 'notice':
-      patchBlocks((blocks) => {
-        // Buffer replay may re-deliver the notice: dedupe by block id.
-        if (blocks.some((b) => b.id === ev.payload.block_id)) return blocks;
-        return [
-          ...blocks,
-          { id: ev.payload.block_id, type: 'notice', text: ev.payload.text } as Block,
-        ];
-      });
-      break;
-    case 'tool_call_start':
-      patchBlocks((blocks) => {
-        // Resume re-execution / buffer replay reuses the same card: skip.
-        if (blocks.some((b) => b.id === ev.payload.block_id)) return blocks;
-        return [
-          ...blocks,
-          {
-            id: ev.payload.block_id,
-            type: 'tool',
-            tool_call_id: ev.payload.tool_call_id,
-            name: ev.payload.name,
-            kind: ev.payload.kind,
-            args: ev.payload.args,
-            status: 'running',
-          },
-        ];
-      });
-      break;
-    case 'tool_call_end':
-      patchBlock(ev.payload.block_id, {
-        status: ev.payload.status,
-        result: ev.payload.result_summary,
-        duration_ms: ev.payload.duration_ms,
-        // 本次调用产出的文件随卡片一起落地（旧事件 / 无产出时保持原样）。
-        ...(ev.payload.files?.length ? { files: ev.payload.files } : {}),
-      } as Partial<Block>);
-      break;
-    case 'plan_update':
-      patchBlocks((blocks) => {
-        const idx = blocks.findIndex((b) => b.id === ev.payload.block_id);
-        if (idx >= 0) {
-          const next = [...blocks];
-          next[idx] = { ...next[idx], todos: ev.payload.todos } as Block;
-          return next;
-        }
-        return [...blocks, { id: ev.payload.block_id, type: 'plan', todos: ev.payload.todos }];
-      });
-      break;
-    case 'subagent_start':
-      patchBlocks((blocks) => {
-        if (blocks.some((b) => b.id === ev.payload.block_id)) return blocks;
-        return [
-          ...blocks,
-          {
-            id: ev.payload.block_id,
-            type: 'subagent',
-            tool_call_id: ev.payload.block_id,
-            name: ev.payload.name,
-            description: ev.payload.description,
-            status: 'running',
-          },
-        ];
-      });
-      break;
-    case 'interrupt': {
-      // Stream replay (resume / reattach) re-delivers old interrupts: dedupe by
-      // interrupt_id (DB-persisted blocks carry backend ids, not `intr-` ids).
-      const last = [...get().messages].reverse().find((m) => m.role === 'assistant');
-      const existing = (last?.blocks_json ?? []).find(
-        (b): b is Extract<Block, { type: 'interrupt' }> =>
-          b.type === 'interrupt' && b.interrupt_id === ev.payload.interrupt_id,
-      );
-      if (!existing) {
-        set(() => ({ runStatus: 'waiting_user' }));
-        patchBlocks((blocks) => [
-          ...blocks,
-          {
-            id: `intr-${ev.payload.interrupt_id}`,
-            type: 'interrupt',
-            ...ev.payload,
-            resolved: false,
-          } as Block,
-        ]);
-      } else if (!existing.resolved) {
-        // Replayed pause after a failed resume attempt had flipped the status
-        // back to running: the card is still waiting, restore the real state.
-        set(() => ({ runStatus: 'waiting_user' }));
-      }
-      break;
-    }
-    case 'interrupt_resolved': {
-      patchBlocks((blocks) =>
-        blocks.map((b) =>
-          b.type === 'interrupt' && b.interrupt_id === ev.payload.interrupt_id
-            ? {
-                ...b,
-                resolved: true,
-                decision: ev.payload.decision,
-                ...(ev.payload.answer ? { answer: ev.payload.answer } : {}),
-              }
-            : b,
-        ),
-      );
-      // Replayed old interrupts may have flipped status back to waiting_user;
-      // once nothing is pending the run is streaming again.
-      const lastMsg = [...get().messages].reverse().find((m) => m.role === 'assistant');
-      const pending = (lastMsg?.blocks_json ?? []).some(
-        (b) => b.type === 'interrupt' && !b.resolved,
-      );
-      if (!pending && get().runStatus === 'waiting_user') {
-        set(() => ({ runStatus: 'running' }));
-      }
-      break;
-    }
-    case 'run_done':
-      set(() => ({ runStatus: 'idle' }));
-      patchAssistant((m) => ({ ...m, status: 'done', usage_json: ev.payload.usage }));
-      void get().loadConversations();
-      break;
-    case 'run_stopped':
-      set(() => ({ runStatus: 'idle' }));
-      patchAssistant((m) => ({
-        ...m,
-        status: 'stopped',
-        blocks_json: settleRunningBlocks(m.blocks_json ?? [], 'stopped'),
-      }));
-      break;
-    case 'run_error':
-      set(() => ({ runStatus: 'idle' }));
-      patchAssistant((m) => {
-        let blocks = settleRunningBlocks(m.blocks_json ?? [], 'error');
-        // The pause could not be recorded (e.g. persistence failed): still
-        // offer the card so the user can continue from the checkpoint.
-        const match = LEGACY_RECURSION_RE.exec(ev.payload.message);
-        if (match) blocks = [...blocks, legacyRecursionCard(m, Number(match[1]), blocks, true)];
-        return { ...m, status: 'error', error: ev.payload.message, blocks_json: blocks };
-      });
-      break;
-  }
-}
-
 export const useChat = create<ChatState>((set, get) => {
+  // Owns the live SSE connection, the applied-event seq and the text-delta
+  // buffer; everything stream-scoped lives here instead of module globals.
+  const session = new StreamSession(set);
+
+  /** Apply one SSE event to the last assistant message of the active conversation. */
+  const applyEvent = (convId: number, ev: SSEEnvelope) => {
+    if (get().activeId !== convId || !session.isCurrent(convId)) return;
+    // Buffer replay re-delivers events this stream already applied: skip them.
+    if (!session.acceptSeq(ev)) return;
+
+    const patchAssistant = (fn: (m: Message) => Message) => {
+      set((s) => {
+        const messages = [...s.messages];
+        for (let i = messages.length - 1; i >= 0; i--) {
+          if (messages[i].role === 'assistant') {
+            messages[i] = fn(messages[i]);
+            break;
+          }
+        }
+        return { messages };
+      });
+    };
+
+    const patchBlocks = (fn: (blocks: Block[]) => Block[]) => {
+      patchAssistant((m) => ({ ...m, blocks_json: fn(m.blocks_json ?? []) }));
+    };
+
+    const patchBlock = (blockId: string, patch: Partial<Block>) => {
+      patchBlocks((blocks) =>
+        blocks.map((b) => (b.id === blockId ? ({ ...b, ...patch } as Block) : b)),
+      );
+    };
+
+    if (ev.type === 'reasoning_delta' || ev.type === 'content_delta') {
+      session.bufferDelta(
+        ev.payload.block_id,
+        ev.type === 'reasoning_delta' ? 'reasoning' : 'text',
+        ev.payload.text,
+      );
+      return;
+    }
+    // Structural events (tool cards, interrupts, terminal states...) must land
+    // after the text streamed so far: flush the buffer before applying them.
+    session.flush();
+
+    switch (ev.type) {
+      case 'run_started':
+        set(() => ({ runStatus: 'running' }));
+        patchAssistant((m) => ({ ...m, id: ev.payload.message_id }));
+        break;
+      case 'notice':
+        patchBlocks((blocks) => {
+          // Buffer replay may re-deliver the notice: dedupe by block id.
+          if (blocks.some((b) => b.id === ev.payload.block_id)) return blocks;
+          return [
+            ...blocks,
+            { id: ev.payload.block_id, type: 'notice', text: ev.payload.text } as Block,
+          ];
+        });
+        break;
+      case 'tool_call_start':
+        patchBlocks((blocks) => {
+          // Resume re-execution / buffer replay reuses the same card: skip.
+          if (blocks.some((b) => b.id === ev.payload.block_id)) return blocks;
+          return [
+            ...blocks,
+            {
+              id: ev.payload.block_id,
+              type: 'tool',
+              tool_call_id: ev.payload.tool_call_id,
+              name: ev.payload.name,
+              kind: ev.payload.kind,
+              args: ev.payload.args,
+              status: 'running',
+            },
+          ];
+        });
+        break;
+      case 'tool_call_end':
+        patchBlock(ev.payload.block_id, {
+          status: ev.payload.status,
+          result: ev.payload.result_summary,
+          duration_ms: ev.payload.duration_ms,
+          // 本次调用产出的文件随卡片一起落地（旧事件 / 无产出时保持原样）。
+          ...(ev.payload.files?.length ? { files: ev.payload.files } : {}),
+        } as Partial<Block>);
+        break;
+      case 'plan_update':
+        patchBlocks((blocks) => {
+          const idx = blocks.findIndex((b) => b.id === ev.payload.block_id);
+          if (idx >= 0) {
+            const next = [...blocks];
+            next[idx] = { ...next[idx], todos: ev.payload.todos } as Block;
+            return next;
+          }
+          return [...blocks, { id: ev.payload.block_id, type: 'plan', todos: ev.payload.todos }];
+        });
+        break;
+      case 'subagent_start':
+        patchBlocks((blocks) => {
+          if (blocks.some((b) => b.id === ev.payload.block_id)) return blocks;
+          return [
+            ...blocks,
+            {
+              id: ev.payload.block_id,
+              type: 'subagent',
+              tool_call_id: ev.payload.block_id,
+              name: ev.payload.name,
+              description: ev.payload.description,
+              status: 'running',
+            },
+          ];
+        });
+        break;
+      case 'interrupt': {
+        // Stream replay (resume / reattach) re-delivers old interrupts: dedupe by
+        // interrupt_id (DB-persisted blocks carry backend ids, not `intr-` ids).
+        const last = [...get().messages].reverse().find((m) => m.role === 'assistant');
+        const existing = (last?.blocks_json ?? []).find(
+          (b): b is Extract<Block, { type: 'interrupt' }> =>
+            b.type === 'interrupt' && b.interrupt_id === ev.payload.interrupt_id,
+        );
+        if (!existing) {
+          set(() => ({ runStatus: 'waiting_user' }));
+          patchBlocks((blocks) => [
+            ...blocks,
+            {
+              id: `intr-${ev.payload.interrupt_id}`,
+              type: 'interrupt',
+              ...ev.payload,
+              resolved: false,
+            } as Block,
+          ]);
+        } else if (!existing.resolved) {
+          // Replayed pause after a failed resume attempt had flipped the status
+          // back to running: the card is still waiting, restore the real state.
+          set(() => ({ runStatus: 'waiting_user' }));
+        }
+        break;
+      }
+      case 'interrupt_resolved': {
+        patchBlocks((blocks) =>
+          blocks.map((b) =>
+            b.type === 'interrupt' && b.interrupt_id === ev.payload.interrupt_id
+              ? {
+                  ...b,
+                  resolved: true,
+                  decision: ev.payload.decision,
+                  ...(ev.payload.answer ? { answer: ev.payload.answer } : {}),
+                }
+              : b,
+          ),
+        );
+        // Replayed old interrupts may have flipped status back to waiting_user;
+        // once nothing is pending the run is streaming again.
+        const lastMsg = [...get().messages].reverse().find((m) => m.role === 'assistant');
+        const pending = (lastMsg?.blocks_json ?? []).some(
+          (b) => b.type === 'interrupt' && !b.resolved,
+        );
+        if (!pending && get().runStatus === 'waiting_user') {
+          set(() => ({ runStatus: 'running' }));
+        }
+        break;
+      }
+      case 'run_done':
+        set(() => ({ runStatus: 'idle' }));
+        patchAssistant((m) => ({ ...m, status: 'done', usage_json: ev.payload.usage }));
+        void get().loadConversations();
+        break;
+      case 'run_stopped':
+        set(() => ({ runStatus: 'idle' }));
+        patchAssistant((m) => ({
+          ...m,
+          status: 'stopped',
+          blocks_json: settleRunningBlocks(m.blocks_json ?? [], 'stopped'),
+        }));
+        break;
+      case 'run_error':
+        set(() => ({ runStatus: 'idle' }));
+        patchAssistant((m) => ({
+          ...m,
+          status: 'error',
+          error: ev.payload.message,
+          blocks_json: settleRunningBlocks(m.blocks_json ?? [], 'error'),
+        }));
+        break;
+    }
+  };
+
   /** Server lost the run (e.g. backend restart): reload terminal state from DB. */
   const settle = async (convId: number) => {
     if (get().activeId !== convId) return;
-    closeCurrentStream();
+    session.close();
     try {
       // Keep the loaded history depth (backend caps at 100).
       const limit = Math.min(100, Math.max(MSG_PAGE_SIZE, get().messages.length));
@@ -404,78 +262,14 @@ export const useChat = create<ChatState>((set, get) => {
       );
       if (get().activeId !== convId) return;
       // Reloaded history settles any block the dead run left spinning.
-      const settled = messages.map((m, i) =>
-        withLegacyRecursionCard(settleLoadedMessage(m), i === messages.length - 1),
-      );
-      set({ messages: settled, runStatus: 'idle', msgHasMore: messages.length === limit });
+      set({
+        messages: messages.map(settleLoadedMessage),
+        runStatus: 'idle',
+        msgHasMore: messages.length === limit,
+      });
     } catch {
       set({ runStatus: 'idle' });
     }
-  };
-
-  const attach = (
-    convId: number,
-    url: string,
-    method: 'GET' | 'POST',
-    body?: unknown,
-    keepState = false,
-  ) => {
-    // Same-conversation reattach (keepState): buffered deltas already advanced
-    // streamLastSeq, so replay skips them -- flush instead of discarding.
-    // closeCurrentStream drops anything left when switching conversations.
-    if (keepState && streamConvId === convId) flushPendingText(set);
-    closeCurrentStream();
-    controller = new AbortController();
-    streamConvId = convId;
-    // keepState: the message was built live from this same run's events, so the
-    // seq filter in applyEvent skips the replayed prefix and only the events
-    // missed in between get applied — the page keeps its scroll position.
-    if (!keepState) {
-      streamLastSeq = 0;
-      // Every subscribe replays the run's FULL event buffer (from run_started).
-      // Reset the assistant message so replay rebuilds it from scratch instead
-      // of stacking duplicate cards/text onto DB-loaded or streamed blocks.
-      // status/error go too: a resumed legacy run still carries its earlier
-      // error, which would otherwise flash until the first replayed event lands
-      // (the backend builds the agent before the stream starts).
-      set((s) => {
-        const messages = [...s.messages];
-        for (let i = messages.length - 1; i >= 0; i--) {
-          if (messages[i].role === 'assistant') {
-            messages[i] = {
-              ...messages[i],
-              content: '',
-              blocks_json: [],
-              status: 'running',
-              error: null,
-            };
-            break;
-          }
-        }
-        return { messages };
-      });
-    }
-    openStream({
-      url,
-      method,
-      body,
-      signal: controller.signal,
-      onEvent: (ev) => applyEvent(set, get, convId, ev),
-      onError: (msg) => {
-        // Browser-console trace: stream failures otherwise self-heal
-        // silently, which made this class of bug very hard to diagnose.
-        console.warn(`[chat] stream error (conv ${convId}):`, msg);
-        // Connection dropped: the run may still be alive, or the server may
-        // have restarted and lost it. Probe before reattaching to avoid an
-        // endless 409 retry loop that locks the input forever.
-        if (streamConvId === convId && get().runStatus !== 'idle') {
-          probeAndReattach(convId);
-        }
-      },
-      onClose: () => {
-        if (streamConvId === convId) streamConvId = null;
-      },
-    });
   };
 
   const probeAndReattach = (convId: number) => {
@@ -500,6 +294,56 @@ export const useChat = create<ChatState>((set, get) => {
     }, 1000);
   };
 
+  const attach = (
+    convId: number,
+    url: string,
+    method: 'GET' | 'POST',
+    body?: unknown,
+    keepSeq = false,
+  ) => {
+    if (!keepSeq) {
+      // Every subscribe replays the run's FULL event buffer (from run_started).
+      // Reset the assistant message so replay rebuilds it from scratch instead
+      // of stacking duplicate cards/text onto DB-loaded blocks. status/error go
+      // too: a stale error would flash until the first replayed event lands.
+      set((s) => {
+        const messages = [...s.messages];
+        for (let i = messages.length - 1; i >= 0; i--) {
+          if (messages[i].role === 'assistant') {
+            messages[i] = {
+              ...messages[i],
+              content: '',
+              blocks_json: [],
+              status: 'running',
+              error: null,
+            };
+            break;
+          }
+        }
+        return { messages };
+      });
+    }
+    session.attach({
+      convId,
+      url,
+      method,
+      body,
+      keepSeq,
+      onEvent: (ev) => applyEvent(convId, ev),
+      onError: (msg) => {
+        // Browser-console trace: stream failures otherwise self-heal
+        // silently, which makes this class of bug hard to diagnose.
+        console.warn(`[chat] stream error (conv ${convId}):`, msg);
+        // Connection dropped: the run may still be alive, or the server may
+        // have restarted and lost it. Probe before reattaching to avoid an
+        // endless 409 retry loop that locks the input forever.
+        if (session.isCurrent(convId) && get().runStatus !== 'idle') {
+          probeAndReattach(convId);
+        }
+      },
+    });
+  };
+
   /** Load history for the active conversation and attach if a run is live. */
   const loadAndAttach = async (id: number) => {
     try {
@@ -509,9 +353,7 @@ export const useChat = create<ChatState>((set, get) => {
       ]);
       if (get().activeId !== id) return;
       set({
-        messages: messages.map((m, i) =>
-          withLegacyRecursionCard(settleLoadedMessage(m), i === messages.length - 1),
-        ),
+        messages: messages.map(settleLoadedMessage),
         loadingMessages: false,
         msgHasMore: messages.length === MSG_PAGE_SIZE,
       });
@@ -631,7 +473,7 @@ export const useChat = create<ChatState>((set, get) => {
 
     selectConversation: async (id) => {
       if (get().activeId === id) return;
-      closeCurrentStream();
+      session.close();
       set({
         activeId: id,
         messages: [],
@@ -663,10 +505,7 @@ export const useChat = create<ChatState>((set, get) => {
           const seen = new Set(s.messages.map((m) => m.id));
           return {
             messages: [
-              // Older pages never hold the latest message: limit cards stay closed.
-              ...older
-                .filter((m) => !seen.has(m.id))
-                .map((m) => withLegacyRecursionCard(settleLoadedMessage(m), false)),
+              ...older.filter((m) => !seen.has(m.id)).map(settleLoadedMessage),
               ...s.messages,
             ],
             msgHasMore: older.length === MSG_PAGE_SIZE,
@@ -690,7 +529,7 @@ export const useChat = create<ChatState>((set, get) => {
       }
       if (!run || (run.status !== 'running' && run.status !== 'waiting_user')) return;
       if (get().activeId !== id || get().runStatus !== 'idle') return;
-      closeCurrentStream();
+      session.close();
       set({ messages: [], loadingMessages: true });
       await loadAndAttach(id);
     },
@@ -698,7 +537,7 @@ export const useChat = create<ChatState>((set, get) => {
     deleteConversation: async (id) => {
       await api(`/conversations/${id}`, { method: 'DELETE' });
       if (get().activeId === id) {
-        closeCurrentStream();
+        session.close();
         set({ activeId: null, messages: [], msgHasMore: false, runStatus: 'idle' });
       }
       set((s) => ({ conversations: s.conversations.filter((c) => c.id !== id) }));
@@ -799,16 +638,13 @@ export const useChat = create<ChatState>((set, get) => {
       // is in flight (its agent rebuild delays the response): re-sending would
       // abort the live request and only earn a 409. Realign with the server
       // instead -- the card may already be resolved by the in-flight resume.
-      // Legacy step-limit cards resume from idle, so only running is guarded.
       if (get().runStatus === 'running') {
         probeAndReattach(id);
         return;
       }
       set({ runStatus: 'running' });
       // A live pause resumes the same run handle (event seq continues), so the
-      // message stays in place and replay only fills the gap. Legacy step-limit
-      // continues start a fresh handle whose seq restarts at 1: rebuild.
-      const legacy = interruptId.startsWith('legacy-');
+      // message stays in place and replay only fills the gap.
       attach(
         id,
         `/conversations/${id}/resume`,
@@ -819,12 +655,12 @@ export const useChat = create<ChatState>((set, get) => {
           answer: extra?.answer ?? null,
           edited_args: extra?.edited_args ?? null,
         },
-        !legacy,
+        true,
       );
     },
 
     newChat: () => {
-      closeCurrentStream();
+      session.close();
       // A fresh chat must follow the global security policy again, not a
       // permission mode picked for some earlier new-chat draft.
       set({

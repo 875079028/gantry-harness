@@ -7,6 +7,7 @@ from langchain_core.tools import tool
 from langgraph.types import interrupt
 from sqlalchemy import func, select
 
+from app.core.exceptions import DomainError
 from app.db import SessionLocal
 from app.models import ScheduledTask
 from app.services.knowledge import search as knowledge_search
@@ -169,9 +170,12 @@ def make_knowledge_tool(user_id: int):
         片段可能附带「关联关系」（实体间的三元组），标注（图谱扩展）的片段来自知识图谱的
         关联扩展；回答实体间关系、多跳类问题时可结合这些关系作答。"""
         async with SessionLocal() as db:
-            hits, notes = await knowledge_search(
-                db, user_id, query, kb_name=knowledge_base.strip() or None
-            )
+            try:
+                hits, notes = await knowledge_search(
+                    db, user_id, query, kb_name=knowledge_base.strip() or None
+                )
+            except DomainError as exc:
+                return str(exc)
         lines = list(notes)
         if hits:
             lines.append(f"检索到 {len(hits)} 个相关片段（按相关度降序）：")

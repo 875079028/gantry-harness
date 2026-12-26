@@ -6,7 +6,9 @@ deleting a base bumps the agent factory cache because the search tool and
 its prompt section are baked in at build time.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
+import asyncio
+
+from fastapi import APIRouter, Depends, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
@@ -37,7 +39,7 @@ def _base_out(meta: dict, config, with_docs: bool = False):
         "graph_enabled": meta.get("graph_enabled") is True,
         "triple_count": sum(d.get("triples", 0) for d in docs),
         "embedding_model": (meta.get("embedding") or {}).get("model_name", ""),
-        "needs_reindex": not kb._identity_matches(meta, config),
+        "needs_reindex": not kb.identity_matches(meta, config),
         "created_at": meta["created_at"],
         "updated_at": meta["updated_at"],
     }
@@ -47,26 +49,13 @@ def _base_out(meta: dict, config, with_docs: bool = False):
     return KnowledgeBaseOut(**data)
 
 
-async def _load_meta(user_id: int, kb_id: str) -> dict:
-    kb_dir = kb._kb_dir(user_id, kb_id)
-    meta = kb._read_meta(kb_dir)
-    if meta is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "知识库不存在")
-    # Restart-interrupted indexing jobs leave stale statuses; repair on read.
-    if kb._sweep_interrupted(meta, user_id, kb_id):
-        kb._write_meta(kb_dir, meta)
-    return meta
-
-
 @router.get("", response_model=list[KnowledgeBaseOut])
 async def list_bases(
     user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
 ):
     config = await kb.get_embedding_config(db)
-    metas = kb.list_base_metas(user.id)
-    for meta in metas:
-        if kb._sweep_interrupted(meta, user.id, meta["id"]):
-            kb._write_meta(kb._kb_dir(user.id, meta["id"]), meta)
+    # Meta scans are sync file IO; keep them off the event loop.
+    metas = await asyncio.to_thread(kb.list_bases, user.id)
     return [_base_out(m, config) for m in metas]
 
 
@@ -94,7 +83,7 @@ async def get_base(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    meta = await _load_meta(user.id, kb_id)
+    meta = await asyncio.to_thread(kb.load_base, user.id, kb_id)
     return _base_out(meta, await kb.get_embedding_config(db), with_docs=True)
 
 
@@ -164,6 +153,6 @@ async def search_base(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    meta = await _load_meta(user.id, kb_id)
+    meta = await asyncio.to_thread(kb.load_base, user.id, kb_id)
     hits, notes = await kb.search(db, user.id, body.query, kb_name=meta["name"], k=body.k)
     return KnowledgeSearchResult(hits=hits, notes=notes)

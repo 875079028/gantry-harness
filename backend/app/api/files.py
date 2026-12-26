@@ -4,14 +4,10 @@ Paths are confined to the requesting user's directories.
 """
 
 import asyncio
-import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Lock
 
-import psutil
-from cachetools import TTLCache, cached
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -33,23 +29,6 @@ class FileEntry(BaseModel):
     modified: datetime
 
 
-class MemoryUsage(BaseModel):
-    total: int
-    used: int
-    percent: float
-
-
-class DiskUsage(BaseModel):
-    total: int  # total capacity of the disk holding the workspace
-    used: int  # bytes occupied by the user's workspace directory
-    percent: float
-
-
-class UsageStats(BaseModel):
-    memory: MemoryUsage
-    disk: DiskUsage
-
-
 def _root_dir(user_id: int, root: str) -> Path:
     if root not in ROOTS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "未知根目录")
@@ -62,57 +41,13 @@ def _root_dir(user_id: int, root: str) -> Path:
     return base
 
 
-def _memory_usage() -> MemoryUsage:
-    """System RAM usage (used = total - available)."""
-    mem = psutil.virtual_memory()
-    return MemoryUsage(
-        total=mem.total, used=mem.total - mem.available, percent=mem.percent
-    )
-
-
-def _dir_size(base: Path) -> int:
-    """Iterative scandir walk: one stat per file, no stat for directories."""
-    total = 0
-    stack = [str(base)]
-    while stack:
-        try:
-            with os.scandir(stack.pop()) as it:
-                for entry in it:
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            stack.append(entry.path)
-                        elif entry.is_file(follow_symlinks=False):
-                            total += entry.stat(follow_symlinks=False).st_size
-                    except OSError:
-                        continue
-        except OSError:
-            continue
-    return total
-
-
-# Walking the workspace is O(file count); cache per user so frequent polls
-# rescan at most once per TTL window. Called from worker threads -> locked.
-_DISK_CACHE_TTL = 60.0
-
-
-@cached(TTLCache(maxsize=256, ttl=_DISK_CACHE_TTL), lock=Lock())
-def _disk_usage(user_id: int) -> DiskUsage:
-    workspace = settings.workspace_dir(user_id)
-    workspace.mkdir(parents=True, exist_ok=True)
-    usage = shutil.disk_usage(workspace)
-    used = _dir_size(workspace)
-    return DiskUsage(
-        total=usage.total,
-        used=used,
-        percent=round(used / usage.total * 100, 1) if usage.total else 0.0,
-    )
-
-
-@router.get("/usage", response_model=UsageStats)
-async def usage_stats(user: User = Depends(get_current_user)):
-    memory = await asyncio.to_thread(_memory_usage)
-    disk = await asyncio.to_thread(_disk_usage, user.id)
-    return UsageStats(memory=memory, disk=disk)
+def _resolve_inside(base: Path, path: str) -> Path:
+    """Resolve ``path`` under ``base``, rejecting escapes and the root itself."""
+    target = (base / path).resolve() if path else base.resolve()
+    root = base.resolve()
+    if not target.is_relative_to(root) or target == root:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "非法路径")
+    return target
 
 
 @router.get("/entries", response_model=list[FileEntry])
@@ -151,9 +86,7 @@ async def download_file(
     user: User = Depends(get_current_user),
 ):
     base = _root_dir(user.id, root)
-    target = (base / path).resolve() if path else base.resolve()
-    if not target.is_relative_to(base.resolve()) or target == base.resolve():
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "非法路径")
+    target = _resolve_inside(base, path)
     if not target.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "文件不存在")
     return FileResponse(target, filename=target.name)
@@ -166,9 +99,7 @@ async def delete_entry(
     user: User = Depends(get_current_user),
 ):
     base = _root_dir(user.id, root)
-    target = (base / path).resolve() if path else base.resolve()
-    if not target.is_relative_to(base.resolve()) or target == base.resolve():
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "非法路径")
+    target = _resolve_inside(base, path)
     if not target.exists():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "文件不存在")
     if target.is_dir():
