@@ -12,6 +12,10 @@ Vectors are computed once at ingest and inserted into a vec0 virtual
 table; restarts reopen the database without re-embedding. Query-time
 retrieval embeds the query outside the KB lock, then runs a cosine KNN
 MATCH under it, exposed to the agent as the search_knowledge tool.
+
+Bases created with graph_enabled also carry a knowledge-graph sidecar
+(knowledge_graph): triples are extracted after the vectors commit and the
+graph expands the vector hits at search time.
 """
 
 import asyncio
@@ -36,6 +40,7 @@ from app.core.config import settings
 from app.core.crypto import decrypt_secret
 from app.db import SessionLocal
 from app.models import ModelConfig
+from app.services import knowledge_graph as graph
 from app.services.files import DOCUMENT_EXTS, extract_text
 from app.services.scheduling import utcnow
 
@@ -69,6 +74,8 @@ _locks: dict[tuple[int, str], asyncio.Lock] = defaultdict(asyncio.Lock)
 # In-process indexing jobs; reads use this to detect restart-interrupted
 # documents (status stuck at pending/indexing with no live task).
 _active_docs: set[tuple[int, str, str]] = set()
+# In-process graph builds; same restart-detection shape as _active_docs.
+_active_graph: set[tuple[int, str, str]] = set()
 _active_reindex: set[tuple[int, str]] = set()
 _tasks: set[asyncio.Task] = set()
 
@@ -298,12 +305,16 @@ def _reset_vectors(user_id: int, kb_id: str) -> None:
 def _knn(
     user_id: int, kb_id: str, query_vector: list[float], k: int
 ) -> list[tuple]:
-    """Cosine top-k under the KB lock; distance = 1 - similarity."""
+    """Cosine top-k under the KB lock; distance = 1 - similarity.
+
+    chunk_id leads each row so the graph phase can anchor relations to the
+    exact vector hit.
+    """
     conn = _conn(user_id, kb_id)
     if not _table_exists(conn):
         return []
     return conn.execute(
-        "SELECT text, doc_name, distance FROM chunks "
+        "SELECT chunk_id, text, doc_name, distance FROM chunks "
         "WHERE embedding MATCH ? AND k = ? ORDER BY distance",
         (sqlite_vec.serialize_float32(query_vector), k),
     ).fetchall()
@@ -328,13 +339,22 @@ def _splitter(max_tokens: int | None = None) -> RecursiveCharacterTextSplitter:
 
 
 async def create_base(
-    db: AsyncSession, user_id: int, name: str, description: str
+    db: AsyncSession,
+    user_id: int,
+    name: str,
+    description: str,
+    graph_enabled: bool = False,
 ) -> dict:
     config = await get_embedding_config(db)
     if config is None:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "尚未配置 Embedding 模型，请先在「设置 → 模型配置」中添加",
+        )
+    if graph_enabled and await graph.get_chat_config(db) is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "启用知识图谱需先在「设置 → 模型配置」中添加并设为默认对话模型",
         )
     metas = list_base_metas(user_id)
     if len(metas) >= MAX_BASES_PER_USER:
@@ -354,6 +374,7 @@ async def create_base(
         "name": name,
         "description": description,
         "embedding": _embedding_identity(config),
+        "graph_enabled": graph_enabled,
         "created_at": _now_iso(),
         "updated_at": _now_iso(),
         "documents": [],
@@ -363,9 +384,15 @@ async def create_base(
 
 
 async def update_base(
-    db: AsyncSession, user_id: int, kb_id: str, name: str | None, description: str | None
+    db: AsyncSession,
+    user_id: int,
+    kb_id: str,
+    name: str | None,
+    description: str | None,
+    graph_enabled: bool | None = None,
 ) -> dict:
     kb_dir = _kb_dir(user_id, kb_id)
+    rebuild: list[str] = []
     async with _locks[(user_id, kb_id)]:
         meta = _read_meta(kb_dir)
         if meta is None:
@@ -378,7 +405,27 @@ async def update_base(
             meta["name"] = name
         if description is not None:
             meta["description"] = description
+        if graph_enabled is not None and graph_enabled != (
+            meta.get("graph_enabled") is True
+        ):
+            if graph_enabled:
+                if await graph.get_chat_config(db) is None:
+                    raise HTTPException(
+                        status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        "启用知识图谱需先在「设置 → 模型配置」中添加并设为默认对话模型",
+                    )
+                meta["graph_enabled"] = True
+                # Existing documents get their graph built in the background.
+                rebuild = [d["id"] for d in meta["documents"] if d["status"] == "done"]
+            else:
+                meta["graph_enabled"] = False
+                await asyncio.to_thread(graph.clear_graph, _conn(user_id, kb_id))
+                for doc in meta["documents"]:
+                    doc["triples"] = 0
+                    doc["graph_error"] = None
         _write_meta(kb_dir, meta)
+    for doc_id in rebuild:
+        _spawn(_build_doc_graph(user_id, kb_id, doc_id))
     return meta
 
 
@@ -497,7 +544,14 @@ async def _index_document(user_id: int, kb_id: str, doc_id: str) -> None:
             doc["chunks"] = len(pieces)
             doc["status"] = "done"
             doc["error"] = None
+            doc["triples"] = 0
+            doc["graph_error"] = None
             _write_meta(kb_dir, meta)
+            graph_enabled = meta.get("graph_enabled") is True
+        # Graph phase: slow LLM extraction runs after the vectors commit, so
+        # retrieval never waits on it and failures only cost the graph.
+        if graph_enabled:
+            await _build_doc_graph(user_id, kb_id, doc_id)
     except Exception as exc:  # noqa: BLE001 - surfaced on the doc card
         async with lock:
             meta = _read_meta(kb_dir)
@@ -511,6 +565,60 @@ async def _index_document(user_id: int, kb_id: str, doc_id: str) -> None:
         _active_docs.discard(key)
 
 
+async def _build_doc_graph(user_id: int, kb_id: str, doc_id: str) -> None:
+    """Graph phase of ingest: extract triples for one document (best-effort).
+
+    Vectors are already searchable when this runs, so any failure only costs
+    the graph sidecar and is recorded on the document (graph_error).
+    """
+    kb_dir = _kb_dir(user_id, kb_id)
+    lock = _locks[(user_id, kb_id)]
+    key = (user_id, kb_id, doc_id)
+    if key in _active_graph:
+        return
+    _active_graph.add(key)
+    try:
+        async with lock:
+            meta = _read_meta(kb_dir)
+            doc = _find_doc(meta, doc_id) if meta else None
+            if doc is None or doc["status"] != "done":
+                return
+            doc_name = doc["name"]
+        async with SessionLocal() as db:
+            chat_config = await graph.get_chat_config(db)
+            emb_config = await get_embedding_config(db)
+        if chat_config is None:
+            raise ValueError("未配置默认对话模型，无法抽取知识图谱")
+        if emb_config is None:
+            raise ValueError("Embedding 模型配置已被删除")
+        text = await asyncio.to_thread(extract_text, _doc_path(kb_dir, doc_id))
+        # Same splitter settings as the vector phase so chunk_id lines up.
+        pieces = _splitter(_max_tokens(emb_config)).split_text(text)
+        model = await asyncio.to_thread(graph.model_for, chat_config)
+        triples = await graph.extract_triples(model, doc_name, pieces)
+        async with lock:
+            meta = _read_meta(kb_dir)
+            doc = _find_doc(meta, doc_id) if meta else None
+            if doc is None or meta.get("graph_enabled") is not True:
+                return  # deleted or graph disabled while extracting
+            count = await asyncio.to_thread(
+                graph.upsert, _conn(user_id, kb_id), doc_id, doc_name, pieces, triples
+            )
+            doc["triples"] = count
+            doc["graph_error"] = None
+            _write_meta(kb_dir, meta)
+    except Exception as exc:  # noqa: BLE001 - surfaced on the doc card
+        async with lock:
+            meta = _read_meta(kb_dir)
+            doc = _find_doc(meta, doc_id) if meta else None
+            if doc is not None:
+                doc["graph_error"] = str(exc)[:300]
+                _write_meta(kb_dir, meta)
+        log.warning("graph build %s/%s failed: %s", kb_id, doc_id, exc)
+    finally:
+        _active_graph.discard(key)
+
+
 async def delete_document(user_id: int, kb_id: str, doc_id: str) -> None:
     kb_dir = _kb_dir(user_id, kb_id)
     async with _locks[(user_id, kb_id)]:
@@ -520,6 +628,9 @@ async def delete_document(user_id: int, kb_id: str, doc_id: str) -> None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "文档不存在")
         if (kb_dir / "vectors.db").is_file():
             await asyncio.to_thread(_delete_vectors, user_id, kb_id, doc_id)
+            await asyncio.to_thread(
+                graph.delete_doc_graph, _conn(user_id, kb_id), doc_id
+            )
         for file in (kb_dir / "files").glob(f"{doc_id}.*"):
             await asyncio.to_thread(file.unlink)
         meta["documents"] = [
@@ -638,7 +749,8 @@ async def search(
             return [], [f"未找到知识库「{kb_name}」，可用：{names}"]
         metas = matched
     config = await get_embedding_config(db)
-    hits: list[dict] = []
+    vector_hits: list[dict] = []
+    graph_hits: list[dict] = []
     query_vector: list[float] | None = None
     for meta in metas:
         if not meta.get("documents"):
@@ -658,14 +770,47 @@ async def search(
             rows = await asyncio.to_thread(
                 _knn, user_id, meta["id"], query_vector, k
             )
-        for text, doc_name, distance in rows:
-            hits.append(
+            pack = None
+            if meta.get("graph_enabled") is True and rows:
+                pack = await asyncio.to_thread(
+                    graph.expand_for_hits,
+                    _conn(user_id, meta["id"]),
+                    query,
+                    [(r[0], round(1.0 - float(r[3]), 4)) for r in rows],
+                )
+        relations, extras = pack or ({}, [])
+        for chunk_id, text, doc_name, distance in rows:
+            vector_hits.append(
                 {
                     "base": meta["name"],
                     "document": doc_name or "未知文档",
                     "text": text,
                     "score": round(1.0 - float(distance), 4),
+                    "via": "vector",
+                    "relations": relations.get(chunk_id, []),
+                    "_chunk": chunk_id,
                 }
             )
-    hits.sort(key=lambda h: h["score"], reverse=True)
-    return hits[:k], notes
+        for cid, text, doc_name, score, line in extras:
+            graph_hits.append(
+                {
+                    "base": meta["name"],
+                    "document": doc_name or "未知文档",
+                    "text": text,
+                    "score": score,
+                    "via": "graph",
+                    "relations": [line],
+                    "_chunk": cid,
+                }
+            )
+    vector_hits.sort(key=lambda h: h["score"], reverse=True)
+    top = vector_hits[:k]
+    # Graph supplements are appended beyond the k real hits, never displacing
+    # them; chunks already surfaced by KNN are dropped from the expansion.
+    seen = {h["_chunk"] for h in top}
+    extras = [h for h in graph_hits if h["_chunk"] not in seen]
+    extras.sort(key=lambda h: h["score"], reverse=True)
+    hits = top + extras[: graph.MAX_GRAPH_HITS]
+    for hit in hits:
+        hit.pop("_chunk", None)
+    return hits, notes

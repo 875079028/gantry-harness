@@ -24,6 +24,7 @@ import {
   Popconfirm,
   Row,
   Spin,
+  Switch,
   Table,
   Tag,
   Tooltip,
@@ -60,7 +61,7 @@ export default function KnowledgePage() {
   const [page, setPage] = useState(1);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [form] = Form.useForm<{ name: string; description?: string }>();
+  const [form] = Form.useForm<{ name: string; description?: string; graph_enabled?: boolean }>();
 
   // 详情抽屉：点开卡片才拉取文档列表，索引进行中时轮询刷新
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -121,7 +122,11 @@ export default function KnowledgePage() {
     try {
       const base = await api<KnowledgeBase>('/knowledge', {
         method: 'POST',
-        body: JSON.stringify({ name: values.name, description: values.description ?? '' }),
+        body: JSON.stringify({
+          name: values.name,
+          description: values.description ?? '',
+          graph_enabled: values.graph_enabled ?? false,
+        }),
       });
       message.success(`知识库「${base.name}」已创建，上传文档即可开始检索`);
       setCreateOpen(false);
@@ -273,6 +278,7 @@ export default function KnowledgePage() {
                 <Flex justify="space-between" align="center">
                   <span style={{ color: '#c0c4cc', fontSize: 12 }}>
                     <FileTextOutlined /> {kb.doc_count} 篇文档 · {kb.chunk_count} 块
+                    {kb.graph_enabled ? ` · ${kb.triple_count} 三元组` : ''}
                   </span>
                   <span style={{ color: '#c0c4cc', fontSize: 12 }}>
                     {dayjs(kb.updated_at).format('MM-DD HH:mm')}
@@ -319,6 +325,14 @@ export default function KnowledgePage() {
               maxLength={255}
               rows={3}
             />
+          </Form.Item>
+          <Form.Item
+            name="graph_enabled"
+            label="启用知识图谱"
+            valuePropName="checked"
+            tooltip="索引时用默认对话模型从文档抽取实体关系三元组，检索时沿图谱关联扩展；构建较慢且消耗模型 token"
+          >
+            <Switch />
           </Form.Item>
         </Form>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -389,6 +403,7 @@ export default function KnowledgePage() {
             )}
             <Typography.Paragraph type="secondary" style={{ fontSize: 12.5 }}>
               {detail.description || '（无描述）'} · Embedding 模型：{detail.embedding_model}
+              {detail.graph_enabled && ` · 三元组：${detail.triple_count}`}
             </Typography.Paragraph>
 
             <Flex justify="space-between" align="center" style={{ marginBottom: 12 }}>
@@ -458,6 +473,23 @@ export default function KnowledgePage() {
                   render: (v: number) => formatBytes(v),
                 },
                 { title: '分块', dataIndex: 'chunks', width: 60 },
+                ...(detail.graph_enabled
+                  ? [
+                      {
+                        title: '三元组',
+                        dataIndex: 'triples',
+                        width: 90,
+                        render: (v: number, doc: KnowledgeDoc) =>
+                          doc.graph_error ? (
+                            <Tooltip title={doc.graph_error}>
+                              <Tag color="warning">抽取失败</Tag>
+                            </Tooltip>
+                          ) : (
+                            v
+                          ),
+                      },
+                    ]
+                  : []),
                 {
                   title: '状态',
                   dataIndex: 'status',
@@ -522,8 +554,23 @@ export default function KnowledgePage() {
                         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                           <FileTextOutlined /> {hit.document}
                         </Typography.Text>
-                        <Tag>相关度 {hit.score.toFixed(3)}</Tag>
+                        <Flex gap={4}>
+                          {hit.via === 'graph' && <Tag color="geekblue">图谱扩展</Tag>}
+                          <Tag>相关度 {hit.score.toFixed(3)}</Tag>
+                        </Flex>
                       </Flex>
+                      {hit.relations.length > 0 && (
+                        <Flex gap={4} wrap style={{ marginBottom: 4 }}>
+                          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                            关联关系：
+                          </Typography.Text>
+                          {hit.relations.map((r) => (
+                            <Tag key={r} style={{ fontSize: 12 }}>
+                              {r}
+                            </Tag>
+                          ))}
+                        </Flex>
+                      )}
                       <Typography.Paragraph
                         style={{ fontSize: 12.5, marginBottom: 0, whiteSpace: 'pre-wrap' }}
                         ellipsis={{ rows: 4, expandable: true }}

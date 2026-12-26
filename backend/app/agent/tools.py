@@ -165,7 +165,9 @@ def make_knowledge_tool(user_id: int):
         """检索当前用户的私有知识库，返回最相关的文档片段及来源。
         当回答可能依赖用户的私有资料（产品文档、规章制度、技术文档等）时先调用此工具；
         query 用完整问题或关键词，knowledge_base 可选填知识库名称（缺省检索全部库）。
-        回答时基于返回片段并注明来源文档名；结果不相关时可换措辞再检索一次。"""
+        回答时基于返回片段并注明来源文档名；结果不相关时可换措辞再检索一次。
+        片段可能附带「关联关系」（实体间的三元组），标注（图谱扩展）的片段来自知识图谱的
+        关联扩展；回答实体间关系、多跳类问题时可结合这些关系作答。"""
         async with SessionLocal() as db:
             hits, notes = await knowledge_search(
                 db, user_id, query, kb_name=knowledge_base.strip() or None
@@ -174,10 +176,13 @@ def make_knowledge_tool(user_id: int):
         if hits:
             lines.append(f"检索到 {len(hits)} 个相关片段（按相关度降序）：")
             for i, hit in enumerate(hits, 1):
+                tag = "（图谱扩展）" if hit.get("via") == "graph" else ""
                 lines.append(
                     f"\n[{i}] 知识库「{hit['base']}」· 文档「{hit['document']}」"
-                    f"· 相关度 {hit['score']}\n{hit['text']}"
+                    f"· 相关度 {hit['score']}{tag}\n{hit['text']}"
                 )
+                if hit.get("relations"):
+                    lines.append("关联关系：" + "；".join(hit["relations"]))
         elif not notes:
             lines.append("未检索到相关内容，可换措辞重试或如实告知用户知识库中无此信息")
         return "\n".join(lines)

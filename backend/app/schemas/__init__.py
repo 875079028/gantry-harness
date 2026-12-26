@@ -354,11 +354,13 @@ class McpConnectionTest(BaseModel):
 class KnowledgeBaseCreate(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     description: str = Field(default="", max_length=255)
+    graph_enabled: bool = False
 
 
 class KnowledgeBaseUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=64)
     description: str | None = Field(default=None, max_length=255)
+    graph_enabled: bool | None = None
 
 
 class KnowledgeDocOut(BaseModel):
@@ -366,6 +368,9 @@ class KnowledgeDocOut(BaseModel):
     name: str
     size: int
     chunks: int
+    # Graph sidecar state; 0/None on bases with the graph disabled.
+    triples: int = 0
+    graph_error: str | None = None
     status: Literal["pending", "indexing", "done", "error"]
     error: str | None = None
     created_at: str
@@ -377,6 +382,8 @@ class KnowledgeBaseOut(BaseModel):
     description: str
     doc_count: int
     chunk_count: int
+    graph_enabled: bool = False
+    triple_count: int = 0
     embedding_model: str
     # True when the default embedding model changed since ingest; retrieval
     # skips the base until it is reindexed.
@@ -399,6 +406,8 @@ class KnowledgeSearchHit(BaseModel):
     document: str
     text: str
     score: float
+    via: Literal["vector", "graph"] = "vector"
+    relations: list[str] = Field(default_factory=list)
 
 
 class KnowledgeSearchResult(BaseModel):

@@ -326,6 +326,8 @@ export interface KnowledgeDoc {
   name: string;
   size: number;
   chunks: number;
+  triples: number;
+  graph_error: string | null;
   status: KnowledgeDocStatus;
   error: string | null;
   created_at: string;
@@ -337,6 +339,8 @@ export interface KnowledgeBase {
   description: string;
   doc_count: number;
   chunk_count: number;
+  graph_enabled: boolean;
+  triple_count: number;
   embedding_model: string;
   needs_reindex: boolean;
   created_at: string;
@@ -352,6 +356,8 @@ export interface KnowledgeSearchHit {
   document: string;
   text: string;
   score: number;
+  via: 'vector' | 'graph';
+  relations: string[];
 }
 
 export interface KnowledgeSearchResult {

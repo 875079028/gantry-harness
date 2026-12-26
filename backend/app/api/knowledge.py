@@ -34,6 +34,8 @@ def _base_out(meta: dict, config, with_docs: bool = False):
         "description": meta.get("description", ""),
         "doc_count": len(docs),
         "chunk_count": sum(d.get("chunks", 0) for d in docs),
+        "graph_enabled": meta.get("graph_enabled") is True,
+        "triple_count": sum(d.get("triples", 0) for d in docs),
         "embedding_model": (meta.get("embedding") or {}).get("model_name", ""),
         "needs_reindex": not kb._identity_matches(meta, config),
         "created_at": meta["created_at"],
@@ -75,7 +77,13 @@ async def create_base(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    meta = await kb.create_base(db, user.id, body.name.strip(), body.description.strip())
+    meta = await kb.create_base(
+        db,
+        user.id,
+        body.name.strip(),
+        body.description.strip(),
+        graph_enabled=body.graph_enabled,
+    )
     request.app.state.factory.bump_capabilities()
     return _base_out(meta, await kb.get_embedding_config(db))
 
@@ -104,6 +112,7 @@ async def update_base(
         kb_id,
         body.name.strip() if body.name is not None else None,
         body.description.strip() if body.description is not None else None,
+        graph_enabled=body.graph_enabled,
     )
     request.app.state.factory.bump_capabilities()
     return _base_out(meta, await kb.get_embedding_config(db))
