@@ -12,7 +12,6 @@ Global capabilities (admin-managed):
 import asyncio
 import platform
 from collections import OrderedDict
-from datetime import datetime
 from fnmatch import fnmatchcase
 from typing import Any
 
@@ -24,12 +23,7 @@ from deepagents.backends import (
     StoreBackend,
 )
 from deepagents.middleware.summarization import create_summarization_tool_middleware
-from langchain.agents.middleware import (
-    AgentMiddleware,
-    InterruptOnConfig,
-    TodoListMiddleware,
-)
-from langchain_core.messages import SystemMessage
+from langchain.agents.middleware import InterruptOnConfig, TodoListMiddleware
 
 from app.agent.chat_model import ChatOpenAICompat
 from app.agent.sandbox import DockerSandbox, ensure_sandbox_ready
@@ -47,7 +41,7 @@ SYSTEM_PROMPT_RULES = """你是 Gantry 平台上的智能助手，能够规划�
 行为准则：
 - 始终使用中文回复，回答简洁、准确。
 - 复杂任务先用 write_todos 制定计划，执行过程中及时更新任务状态。
-- 缺少关键信息或需要用户决策时，调用 ask_user 工具提问，不要自行假设。
+- 缺少关键信息或意图不清晰或需要用户决策时，必须调用 ask_user 工具提问，不要自行假设。
 - 值得长期记住的用户偏好或重要结论，写入 /memories/AGENTS.md（跨会话记忆）。
 - 工作文件一律放在 /workspace/ 目录下，在其中读写文件无需审批。
 - 生成或提到 /workspace/、/uploads/ 里的文件（图片、图表、文档、代码等）时，在回复里用 Markdown 链接引用它的完整虚拟路径（如 [标注图](/workspace/output/chart.png)），
@@ -78,9 +72,6 @@ _SHELL_LOCAL = """- execute 工具在真实 shell 中执行命令，工作目录
 _SHELL_SANDBOX = """- execute 工具在隔离的 Docker 容器内执行命令（非宿主机），工作目录 /workspace 即用户工作区，
   /uploads/ 与 /skills/ 在容器内为只读挂载；shell 里可用相对路径（如 ls、cat note.txt）或
   /workspace/ 下的绝对路径。/memories/ 不在容器内，读写记忆一律使用文件工具。"""
-
-_RUNTIME_NOTE = "系统提示词末尾会自动附加「当前运行环境」信息（操作系统、当前时间），涉及时间的判断以其中的当前时间为准。"
-
 
 def _mcp_prompt_section(groups: dict[str, list]) -> str:
     """Tell the model which tools come from which MCP server.
@@ -129,7 +120,7 @@ def _system_prompt(
 ) -> str:
     shell = _SHELL_SANDBOX if sandboxed else _SHELL_LOCAL
     return (
-        f"{SYSTEM_PROMPT_RULES}\n{shell}\n\n{_RUNTIME_NOTE}"
+        f"{SYSTEM_PROMPT_RULES}\n{shell}\n\n当前运行环境：{_OS_INFO}"
         f"{mcp_section}{knowledge_section}"
     )
 
@@ -143,34 +134,6 @@ def _os_description() -> str:
 
 
 _OS_INFO = f"{_os_description()}（{platform.system()} {platform.release()}，{platform.machine()}）"
-
-
-class RuntimeContextMiddleware(AgentMiddleware):
-    """Append live runtime info (server OS, current time) to the system prompt.
-
-    Agents are cached per conversation, so the time must be injected at
-    wrap_model_call time instead of being baked into the prompt at build
-    time. Appending keeps the prompt sections added by other middleware.
-    """
-
-    def _with_context(self, request: Any) -> Any:
-        now = datetime.now().astimezone()
-        section = (
-            "当前运行环境（系统自动注入，每次调用实时刷新）：\n"
-            f"- 操作系统：{_OS_INFO}\n"
-            f"- 当前时间：{now.strftime('%Y-%m-%d %H:%M:%S')}"
-            f"（{now.tzname()}，UTC{now.strftime('%z')}）"
-        )
-        msg = request.system_message
-        blocks = list(msg.content_blocks) if msg else []
-        blocks.append({"type": "text", "text": f"\n\n{section}"})
-        return request.override(system_message=SystemMessage(content_blocks=blocks))
-
-    def wrap_model_call(self, request: Any, handler: Any) -> Any:
-        return handler(self._with_context(request))
-
-    async def awrap_model_call(self, request: Any, handler: Any) -> Any:
-        return await handler(self._with_context(request))
 
 
 # Path-level write rules, first match wins; unmatched paths are allowed and
@@ -385,7 +348,6 @@ class AgentFactory:
             middleware=[
                 TodoListMiddleware(),
                 create_summarization_tool_middleware(model, backend),
-                RuntimeContextMiddleware(),
             ],
             memory=["/memories/AGENTS.md"],
             skills=["/skills/"] if skills_enabled else None,
