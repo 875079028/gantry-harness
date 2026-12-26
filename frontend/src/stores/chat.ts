@@ -67,10 +67,64 @@ let streamConvId: number | null = null;
 // collapses its height and makes the chat page re-scroll from the top).
 let streamLastSeq = 0;
 
+// Streaming text deltas are buffered and flushed at most every 100ms: a
+// per-token set() re-renders the whole live message (Markdown re-parse is
+// O(text length)), which janks the entire page on long answers. Structural
+// events flush the buffer first so block ordering is preserved.
+const TEXT_FLUSH_MS = 100;
+let pendingText = new Map<string, { type: 'reasoning' | 'text'; text: string }>();
+let flushTimer: number | null = null;
+
+type SetState = (fn: (s: ChatState) => Partial<ChatState>) => void;
+
+function discardPendingText() {
+  if (flushTimer !== null) {
+    window.clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  pendingText.clear();
+}
+
+/** Append all buffered delta text to the last assistant message in one set(). */
+function flushPendingText(set: SetState) {
+  if (flushTimer !== null) {
+    window.clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (pendingText.size === 0) return;
+  const entries = [...pendingText.entries()];
+  pendingText.clear();
+  set((s) => {
+    const messages = [...s.messages];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role !== 'assistant') continue;
+      let blocks = messages[i].blocks_json ?? [];
+      for (const [blockId, { type, text }] of entries) {
+        const idx = blocks.findIndex((b) => b.id === blockId);
+        if (idx >= 0) {
+          const block = blocks[idx];
+          if (block.type === 'reasoning' || block.type === 'text') {
+            blocks = [...blocks];
+            blocks[idx] = { ...block, text: block.text + text };
+          }
+        } else {
+          blocks = [...blocks, { id: blockId, type, text } as Block];
+        }
+      }
+      messages[i] = { ...messages[i], blocks_json: blocks };
+      break;
+    }
+    return { messages };
+  });
+}
+
 function closeCurrentStream() {
   controller?.abort();
   controller = null;
   streamConvId = null;
+  // Buffered text belongs to the outgoing stream's message; dropping the
+  // stream (switch / new chat / settle) must not leak it into the next one.
+  discardPendingText();
 }
 
 /** Terminal run: close running cards, demote in-progress todos to pending
@@ -168,37 +222,33 @@ function applyEvent(
     patchAssistant((m) => ({ ...m, blocks_json: fn(m.blocks_json ?? []) }));
   };
 
-  const upsertText = (blockId: string, type: 'reasoning' | 'text', text: string) => {
-    patchBlocks((blocks) => {
-      const idx = blocks.findIndex((b) => b.id === blockId);
-      if (idx >= 0) {
-        const next = [...blocks];
-        const block = next[idx];
-        if (block.type === 'reasoning' || block.type === 'text') {
-          next[idx] = { ...block, text: block.text + text };
-        }
-        return next;
-      }
-      return [...blocks, { id: blockId, type, text } as Block];
-    });
-  };
-
   const patchBlock = (blockId: string, patch: Partial<Block>) => {
     patchBlocks((blocks) =>
       blocks.map((b) => (b.id === blockId ? ({ ...b, ...patch } as Block) : b)),
     );
   };
 
+  if (ev.type === 'reasoning_delta' || ev.type === 'content_delta') {
+    const type = ev.type === 'reasoning_delta' ? 'reasoning' : 'text';
+    const prev = pendingText.get(ev.payload.block_id);
+    if (prev) prev.text += ev.payload.text;
+    else pendingText.set(ev.payload.block_id, { type, text: ev.payload.text });
+    if (flushTimer === null) {
+      flushTimer = window.setTimeout(() => {
+        flushTimer = null;
+        flushPendingText(set);
+      }, TEXT_FLUSH_MS);
+    }
+    return;
+  }
+  // Structural events (tool cards, interrupts, terminal states...) must land
+  // after the text streamed so far: flush the buffer before applying them.
+  flushPendingText(set);
+
   switch (ev.type) {
     case 'run_started':
       set(() => ({ runStatus: 'running' }));
       patchAssistant((m) => ({ ...m, id: ev.payload.message_id }));
-      break;
-    case 'reasoning_delta':
-      upsertText(ev.payload.block_id, 'reasoning', ev.payload.text);
-      break;
-    case 'content_delta':
-      upsertText(ev.payload.block_id, 'text', ev.payload.text);
       break;
     case 'notice':
       patchBlocks((blocks) => {
@@ -370,6 +420,10 @@ export const useChat = create<ChatState>((set, get) => {
     body?: unknown,
     keepState = false,
   ) => {
+    // Same-conversation reattach (keepState): buffered deltas already advanced
+    // streamLastSeq, so replay skips them -- flush instead of discarding.
+    // closeCurrentStream drops anything left when switching conversations.
+    if (keepState && streamConvId === convId) flushPendingText(set);
     closeCurrentStream();
     controller = new AbortController();
     streamConvId = convId;

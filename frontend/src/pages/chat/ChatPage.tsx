@@ -267,17 +267,27 @@ export default function ChatPage() {
     message.warning('已切换到不支持图片输入的模型，待发送附件已移除');
   }, [supportsImage]);
 
+  // 贴底跟随 / 补页锚点恢复：仅在需要时读写滚动，用户上滚阅读时零开销
+  //（读 scrollHeight 会强制 layout，大 DOM 上不便宜）。
   useLayoutEffect(() => {
+    if (prependAnchorRef.current === null && !stickToBottomRef.current) return;
     const el = scrollBoxOf(listRef.current);
     if (!el) return;
     if (prependAnchorRef.current !== null) {
       el.scrollTop = el.scrollHeight - prependAnchorRef.current;
       prependAnchorRef.current = null;
-    } else if (stickToBottomRef.current) {
+    } else {
       el.scrollTop = el.scrollHeight;
     }
-    // A page too short to overflow has no scrollbar to trigger top-paging:
-    // keep fetching older pages until it fills the viewport or history ends.
+  }, [messages]);
+
+  // A page too short to overflow has no scrollbar to trigger top-paging:
+  // keep fetching older pages until it fills the viewport or history ends.
+  // 只在消息条数/加载态变化时检查：流式文本增长只会把页面撑高，
+  // 不可能触发“页面太短需要补页”，不随 delta/flush 跑。
+  useLayoutEffect(() => {
+    const el = scrollBoxOf(listRef.current);
+    if (!el) return;
     const s = useChat.getState();
     if (
       s.messages.length > 0 &&
@@ -291,7 +301,7 @@ export default function ChatPage() {
         prependAnchorRef.current = null;
       });
     }
-  }, [messages]);
+  }, [messages.length, loadingMessages]);
 
   // 输入区附件增减会改变其高度，贴底状态下保持最新消息可见。
   useLayoutEffect(() => {

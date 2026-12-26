@@ -80,8 +80,9 @@ export const GeneratedFilesRow = memo(function GeneratedFilesRow({
   );
 });
 
-/** 思考节点内容：挂载（展开）时才补齐被截断的思考文本。 */
-function ReasoningContent({
+/** 思考节点内容：挂载（展开）时才补齐被截断的思考文本。
+ *  memo：流式 flush 只改变尾部 block 的引用，历史节点跳过重渲染。 */
+const ReasoningContent = memo(function ReasoningContent({
   block,
   live,
   source,
@@ -120,11 +121,12 @@ function ReasoningContent({
       {text || '…'}
     </div>
   );
-}
+});
 
 /** Mounted only when the node expands: stringify args lazily and fetch the
- * full block when the history payload dropped oversized arguments. */
-function ToolDetail({
+ * full block when the history payload dropped oversized arguments.
+ * memo keeps the JSON.stringify of large args/results off every flush. */
+const ToolDetail = memo(function ToolDetail({
   block,
   source,
 }: {
@@ -169,7 +171,7 @@ function ToolDetail({
       )}
     </div>
   );
-}
+});
 
 /** 任务规划清单：作为 ThoughtChain 节点内容常显，图标反映各 todo 进度。 */
 const PlanList = memo(function PlanList({
