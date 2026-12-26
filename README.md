@@ -56,7 +56,7 @@ https://gitee.com/ai-agents/minimal-harness.git
 
 ## 更新计划
 1. 群聊专家团员工
-2. 多消息通知通道
+2. 多消息通知通道:邮箱，钉钉，飞书
 
 ## 后端安装与运行
 
@@ -163,6 +163,6 @@ systemctl restart gantry-backend         # 重启服务（更新代码或依赖�
 1. 进入设置->模型配置->添加大模型并测试连通性
 2. 新建会话开始任务
 
-## 加群讨论
+## 加群讨论:先star
 ![输入图片说明](https://foruda.gitee.com/images/1701135401148608923/1ced4513_1451768.png "屏幕截图")
 
