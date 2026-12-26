@@ -41,8 +41,8 @@ import logo from '../../logo.png';
 const MENU_ITEMS = [
   { key: '/chat', icon: <PlusOutlined />, label: '新建对话' },
   { key: '/tasks', icon: <ClockCircleOutlined />, label: '定时任务' },
-  { key: '/skills', icon: <ThunderboltOutlined />, label: 'Skill 管理' },
-  { key: '/mcp', icon: <ApiOutlined />, label: 'MCP 管理' },
+  { key: '/skills', icon: <ThunderboltOutlined />, label: '技能包' },
+  { key: '/mcp', icon: <ApiOutlined />, label: '连接器' },
   { key: '/knowledge', icon: <BookOutlined />, label: '知识库' },
   { key: '/settings', icon: <SettingOutlined />, label: '设置' },
 ];
