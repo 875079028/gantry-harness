@@ -38,6 +38,7 @@ class RunHandle:
     run_id: int
     conversation_id: int
     message_id: int
+    user_id: int = 0
     status: str = RunStatus.RUNNING
     finalize: FinalizeFn | None = None
     task: asyncio.Task | None = None
@@ -119,6 +120,9 @@ class RunManager:
         self._runs: dict[int, RunHandle] = {}
         self._locks: dict[int, asyncio.Lock] = {}
         self._retention = retention_seconds
+        # Bumped on every run registration so an execute snapshot window can
+        # detect runs that started (and possibly ended) entirely inside it.
+        self._user_epochs: dict[int, int] = {}
 
     def lock(self, conversation_id: int) -> asyncio.Lock:
         """Serializes start/resume so check-then-register stays atomic."""
@@ -138,6 +142,22 @@ class RunManager:
             raise RuntimeError("conversation already has an active run")
         self._prune()
         self._runs[handle.conversation_id] = handle
+        self._user_epochs[handle.user_id] = self._user_epochs.get(handle.user_id, 0) + 1
+
+    def user_activity(self, user_id: int, exclude_conversation_id: int) -> tuple[int, bool]:
+        """(start epoch, another conversation of this user has an active run).
+
+        Execute file attribution suppresses itself when either signal fires:
+        a run active at the window's edges, or one that started mid-window
+        (epoch bump) could have written files the diff would misattribute.
+        """
+        others = any(
+            h.user_id == user_id
+            and h.conversation_id != exclude_conversation_id
+            and h.active
+            for h in self._runs.values()
+        )
+        return self._user_epochs.get(user_id, 0), others
 
     def discard(self, conversation_id: int) -> None:
         """Drop a handle immediately (its conversation was deleted)."""

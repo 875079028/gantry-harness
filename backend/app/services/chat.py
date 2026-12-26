@@ -325,10 +325,18 @@ async def start_chat(
         await db.commit()
 
         # Tool cards carry the files they produced; execute diffs need the
-        # user's workspace to snapshot around each command.
-        translator = EventTranslator(workspace=settings.workspace_dir(user.id))
+        # user's workspace to snapshot around each command. The activity probe
+        # suppresses attribution while another run of this user could write
+        # into the snapshot window (cross-conversation file leaks).
+        translator = EventTranslator(
+            workspace=settings.workspace_dir(user.id),
+            activity=lambda: manager.user_activity(user.id, conv.id),
+        )
         handle = RunHandle(
-            run_id=run.id, conversation_id=conv.id, message_id=assistant_msg.id
+            run_id=run.id,
+            conversation_id=conv.id,
+            message_id=assistant_msg.id,
+            user_id=user.id,
         )
         handle.finalize = _make_finalize(handle, translator)
         manager.register(handle)
@@ -417,7 +425,9 @@ async def _resume_legacy_recursion(
     # deepcopy: EventTranslator mutates block dicts in place; sharing them with
     # the loaded ORM value would confuse SQLAlchemy's change detection.
     translator = EventTranslator(
-        copy.deepcopy(msg.blocks_json or []), workspace=settings.workspace_dir(user.id)
+        copy.deepcopy(msg.blocks_json or []),
+        workspace=settings.workspace_dir(user.id),
+        activity=lambda: manager.user_activity(user.id, conv.id),
     )
     translator.add_recursion_limit(body.interrupt_id, int(match.group(1)))
     translator.resolve_interrupt(body.interrupt_id, body.decision)
@@ -433,7 +443,9 @@ async def _resume_legacy_recursion(
         )
         db.add(run)
         await db.commit()
-    handle = RunHandle(run_id=run.id, conversation_id=conv.id, message_id=msg.id)
+    handle = RunHandle(
+        run_id=run.id, conversation_id=conv.id, message_id=msg.id, user_id=user.id
+    )
     handle.finalize = _make_finalize(handle, translator)
     manager.register(handle)
     # The original live buffer is gone: seed this handle so an SSE (re)attach
@@ -521,6 +533,7 @@ async def resume_run(
         translator = EventTranslator(
             message.blocks_json if message else [],
             workspace=settings.workspace_dir(user.id),
+            activity=lambda: manager.user_activity(user.id, conv.id),
         )
         # Build the agent BEFORE mutating the handle: a failure here (broken
         # model config, unreachable MCP server) must leave the run paused on

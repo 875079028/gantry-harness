@@ -9,11 +9,16 @@ B. Parallel subagents: EventTranslator must attach inner tool blocks to the
    subagent card that actually spawned them (parent_ids based), even when the
    faster subagent finishes first.
 
+C. Execute file attribution: parallel execute calls keep per-run_id snapshots
+   (no overwrite / stolen diff), and a concurrent run of the same user
+   suppresses attribution at the window edges or via a mid-window epoch bump.
+
 Run: backend/.venv/bin/python backend/scripts/test_run_edges.py
 """
 
 import asyncio
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +34,7 @@ from pydantic import Field
 
 from deepagents import create_deep_agent
 
-from app.agent.events import EventTranslator
+from app.agent.events import EXECUTE_TOOL, EventTranslator
 
 
 class ScriptedModel(BaseChatModel):
@@ -187,9 +192,100 @@ async def case_b_parallel_subagent_parentage() -> None:
     print("B PASS: parallel subagent children attach to the correct parent cards")
 
 
+async def case_c_execute_file_attribution() -> None:
+    gate = {"epoch": 0, "others": False}
+
+    def activity() -> tuple[int, bool]:
+        return gate["epoch"], gate["others"]
+
+    def start_ev(rid: str) -> dict:
+        return {
+            "event": "on_tool_start", "name": EXECUTE_TOOL, "run_id": rid,
+            # Distinct commands: identical args would reuse one card (the
+            # translator's resumed-reexecution dedupe), hiding the parallelism.
+            "data": {"input": {"command": f"true #{rid}"}},
+        }
+
+    def end_ev(rid: str) -> dict:
+        return {
+            "event": "on_tool_end", "name": EXECUTE_TOOL, "run_id": rid,
+            "data": {"output": "ok"},
+        }
+
+    def tool_block(rid: str) -> dict:
+        return next(
+            b for b in translator.blocks
+            if b["type"] == "tool" and b["tool_call_id"] == rid
+        )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        ws = Path(tmp)
+        translator = EventTranslator(workspace=ws, activity=activity)
+
+        # C1: interleaved executes each keep their own diff -- the second
+        # start must not overwrite the first's before-snapshot, and the first
+        # end must not consume the second's files. Overlapping windows share
+        # the files written inside both (same message; the summary dedupes).
+        await translator.atranslate(start_ev("x1"))
+        (ws / "a.txt").write_text("a")
+        await translator.atranslate(start_ev("x2"))
+        (ws / "b.txt").write_text("b")
+        await translator.atranslate(end_ev("x1"))
+        (ws / "c.txt").write_text("c")
+        await translator.atranslate(end_ev("x2"))
+        f1 = {f["path"] for f in tool_block("x1").get("files", [])}
+        f2 = {f["path"] for f in tool_block("x2").get("files", [])}
+        assert f1 == {"a.txt", "b.txt"}, f"x1 files wrong: {f1}"
+        assert f2 == {"b.txt", "c.txt"}, f"x2 files wrong: {f2}"
+
+        # C2: another run active at the window start -> no files reported.
+        gate["others"] = True
+        await translator.atranslate(start_ev("s1"))
+        (ws / "leak-start.txt").write_text("x")
+        await translator.atranslate(end_ev("s1"))
+        assert "files" not in tool_block("s1")
+        gate["others"] = False
+
+        # C3: another run active only at the window end -> suppressed too.
+        await translator.atranslate(start_ev("s2"))
+        (ws / "leak-end.txt").write_text("x")
+        gate["others"] = True
+        await translator.atranslate(end_ev("s2"))
+        assert "files" not in tool_block("s2")
+        gate["others"] = False
+
+        # C4: a run starts AND ends inside the window (edges both clean):
+        # the epoch bump must still suppress.
+        await translator.atranslate(start_ev("s3"))
+        gate["epoch"] += 1
+        (ws / "leak-mid.txt").write_text("x")
+        await translator.atranslate(end_ev("s3"))
+        assert "files" not in tool_block("s3")
+
+        # C5: write_file attribution comes from args, never suppressed.
+        gate["others"] = True
+        await translator.atranslate({
+            "event": "on_tool_start", "name": "write_file", "run_id": "w1",
+            "data": {"input": {"file_path": "/workspace/note.txt", "content": "hi"}},
+        })
+        await translator.atranslate({
+            "event": "on_tool_end", "name": "write_file", "run_id": "w1",
+            "data": {"output": "ok"},
+        })
+        wf = tool_block("w1").get("files", [])
+        assert [f["path"] for f in wf] == ["note.txt"], f"write_file files: {wf}"
+
+        # C6: a stopped run drops in-flight snapshot bookkeeping.
+        await translator.atranslate(start_ev("s4"))
+        translator.mark_unfinished("stopped")
+        assert not translator._execute_before and not translator._execute_suppressed
+    print("C PASS: execute attribution is per-run_id and suppressed under concurrency")
+
+
 async def main() -> None:
     await case_a_stop_on_approval_then_new_message()
     await case_b_parallel_subagent_parentage()
+    await case_c_execute_file_attribution()
     print("ALL PASS")
 
 

@@ -6,6 +6,7 @@ assistant message, so history replay renders exactly like live streaming.
 
 import asyncio
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,10 @@ def _file_ref(virtual_path: str) -> dict | None:
 
 class EventTranslator:
     def __init__(
-        self, blocks: list[dict] | None = None, workspace: Path | None = None
+        self,
+        blocks: list[dict] | None = None,
+        workspace: Path | None = None,
+        activity: Callable[[], tuple[int, bool]] | None = None,
     ) -> None:
         self.blocks: list[dict] = list(blocks or [])
         self.usage: dict[str, int] = {
@@ -47,8 +51,16 @@ class EventTranslator:
         self._tool_started: dict[str, float] = {}
         # Workspace for execute snapshots; None disables file tracking.
         self._workspace = workspace
-        self._execute_before: dict | None = None
-        self._execute_changes: list[dict] = []
+        # (start epoch, other run of this user active) probe; None disables
+        # the cross-conversation suppression below.
+        self._activity = activity
+        # Per tool run_id: parallel execute calls (incl. subagents) each keep
+        # their own before-snapshot / diff so they never overwrite or consume
+        # each other's results.
+        self._execute_before: dict[str, dict] = {}
+        self._execute_epoch: dict[str, int] = {}
+        self._execute_changes: dict[str, list[dict]] = {}
+        self._execute_suppressed: set[str] = set()
         # Subagent card that new blocks belong to, resolved per event from
         # its parent_ids chain (correct even for parallel subagents).
         self._current_parent: dict | None = None
@@ -94,6 +106,11 @@ class EventTranslator:
     def mark_unfinished(
         self, status: str = "stopped", *, expire_interrupts: bool = False
     ) -> None:
+        # In-flight execute snapshots die with the run: drop their bookkeeping.
+        self._execute_before.clear()
+        self._execute_epoch.clear()
+        self._execute_changes.clear()
+        self._execute_suppressed.clear()
         for block in self.blocks:
             if block["type"] in ("tool", "subagent") and block.get("status") == "running":
                 block["status"] = status
@@ -121,15 +138,42 @@ class EventTranslator:
         event loop serving SSE."""
         if self._workspace is not None and event.get("name") == EXECUTE_TOOL:
             kind = event.get("event")
+            rid = event.get("run_id", "")
             if kind == "on_tool_start":
-                self._execute_before = await asyncio.to_thread(
-                    snapshot_workspace, self._workspace
-                )
-            elif kind == "on_tool_end" and self._execute_before is not None:
-                after = await asyncio.to_thread(snapshot_workspace, self._workspace)
-                self._execute_changes = diff_snapshot(self._execute_before, after)
-                self._execute_before = None
+                await self._execute_start(rid)
+            elif kind == "on_tool_end":
+                await self._execute_end(rid)
         return self.translate(event, namespace)
+
+    async def _execute_start(self, rid: str) -> None:
+        # Another active run of the same user may write into this snapshot
+        # window: report nothing rather than misattribute its files.
+        if self._activity is not None:
+            epoch, others = self._activity()
+            if others:
+                self._execute_suppressed.add(rid)
+                return
+            self._execute_epoch[rid] = epoch
+        self._execute_before[rid] = await asyncio.to_thread(
+            snapshot_workspace, self._workspace
+        )
+
+    async def _execute_end(self, rid: str) -> None:
+        if rid in self._execute_suppressed:
+            self._execute_suppressed.discard(rid)
+            return
+        before = self._execute_before.pop(rid, None)
+        if before is None:
+            return
+        epoch = self._execute_epoch.pop(rid, None)
+        after = await asyncio.to_thread(snapshot_workspace, self._workspace)
+        if self._activity is not None:
+            epoch_now, others = self._activity()
+            # A run active now, or one that started (even if it already ended)
+            # during the window, could have written files we'd misattribute.
+            if others or (epoch is not None and epoch_now != epoch):
+                return
+        self._execute_changes[rid] = diff_snapshot(before, after)
 
     def _parent_for(self, event: dict) -> dict | None:
         """Nearest subagent ancestor of this event's run, via parent_ids.
@@ -341,8 +385,8 @@ class EventTranslator:
             ref = _file_ref(str((block.get("args") or {}).get("file_path") or ""))
             if ref:
                 files = [ref]
-        elif name == EXECUTE_TOOL and self._execute_changes:
-            files, self._execute_changes = self._execute_changes, []
+        elif name == EXECUTE_TOOL:
+            files = self._execute_changes.pop(tool_run_id, [])
         block.update(
             status=status,
             result=preview,
