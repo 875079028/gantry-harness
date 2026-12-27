@@ -166,5 +166,5 @@ systemctl restart gantry-backend         # 重启服务（更新代码或依赖�
 ## 加群讨论:先star
 ![输入图片说明](https://foruda.gitee.com/images/1701135401148608923/1ced4513_1451768.png "屏幕截图")
 
-![输入图片说明](docs/pelican-bike.gif "屏幕截图")
+![输入图片说明](docs/pelican-bike-basket.gif "屏幕截图")
 
