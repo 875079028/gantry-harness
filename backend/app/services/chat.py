@@ -453,11 +453,10 @@ async def resume_run(
                 "answer": body.answer,
             },
         )
-        async with SessionLocal() as db2:
-            await db2.execute(
-                update(Run).where(Run.id == handle.run_id).values(status=RunStatus.RUNNING)
-            )
-            await db2.commit()
+        await db.execute(
+            update(Run).where(Run.id == handle.run_id).values(status=RunStatus.RUNNING)
+        )
+        await db.commit()
 
         graph_config = {
             "configurable": {"thread_id": thread_id(user.id, conv.id)},

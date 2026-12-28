@@ -8,10 +8,11 @@ its prompt section are baked in at build time.
 
 import asyncio
 
-from fastapi import APIRouter, Depends, Request, UploadFile
+from fastapi import APIRouter, Depends, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user
+from app.agent.factory import AgentFactory
+from app.core.deps import get_agent_factory, get_current_user
 from app.db import get_db
 from app.models import User
 from app.schemas import (
@@ -62,7 +63,7 @@ async def list_bases(
 @router.post("", response_model=KnowledgeBaseOut, status_code=201)
 async def create_base(
     body: KnowledgeBaseCreate,
-    request: Request,
+    factory: AgentFactory = Depends(get_agent_factory),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -73,7 +74,7 @@ async def create_base(
         body.description.strip(),
         graph_enabled=body.graph_enabled,
     )
-    request.app.state.factory.bump_capabilities()
+    factory.bump_capabilities()
     return _base_out(meta, await kb.get_embedding_config(db))
 
 
@@ -91,7 +92,7 @@ async def get_base(
 async def update_base(
     kb_id: str,
     body: KnowledgeBaseUpdate,
-    request: Request,
+    factory: AgentFactory = Depends(get_agent_factory),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -103,18 +104,18 @@ async def update_base(
         body.description.strip() if body.description is not None else None,
         graph_enabled=body.graph_enabled,
     )
-    request.app.state.factory.bump_capabilities()
+    factory.bump_capabilities()
     return _base_out(meta, await kb.get_embedding_config(db))
 
 
 @router.delete("/{kb_id}", status_code=204)
 async def delete_base(
     kb_id: str,
-    request: Request,
+    factory: AgentFactory = Depends(get_agent_factory),
     user: User = Depends(get_current_user),
 ):
     await kb.delete_base(user.id, kb_id)
-    request.app.state.factory.bump_capabilities()
+    factory.bump_capabilities()
 
 
 @router.post("/{kb_id}/documents", response_model=KnowledgeDocOut, status_code=201)

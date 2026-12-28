@@ -70,7 +70,7 @@ async def lifespan(app: FastAPI):
             security = await get_security_settings(db)
         if security.get("sandbox_enabled", True):
             app.state.sandbox_warmup = asyncio.create_task(ensure_sandbox_ready())
-        scheduler = TaskScheduler(app)
+        scheduler = TaskScheduler(app.state.factory, app.state.run_manager)
         app.state.scheduler = scheduler
         scheduler.start()
         log.info("Gantry backend ready (data dir: %s)", settings.data_dir)

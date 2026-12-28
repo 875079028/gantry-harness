@@ -3,13 +3,20 @@
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.factory import AgentFactory
+from app.agent.runs import RunManager
 from app.core.config import settings
-from app.core.deps import get_current_user
+from app.core.deps import (
+    get_agent_factory,
+    get_checkpointer,
+    get_current_user,
+    get_run_manager,
+)
 from app.db import get_db
 from app.models import (
     Conversation,
@@ -118,7 +125,7 @@ async def get_conversation(
 async def update_conversation(
     conversation_id: int,
     body: ConversationUpdate,
-    request: Request,
+    manager: RunManager = Depends(get_run_manager),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -128,7 +135,7 @@ async def update_conversation(
         and body.model_config_id != conv.model_config_id
     ):
         # Detail rule: never switch models while an answer is in flight.
-        if request.app.state.run_manager.get_active(conv.id) is not None:
+        if manager.get_active(conv.id) is not None:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "回答进行中，不能切换模型，请先停止或等待完成"
             )
@@ -140,7 +147,7 @@ async def update_conversation(
     ):
         # Same guard as model switching: approval rules are baked into the
         # agent, so never change them mid-run (incl. pending approvals).
-        if request.app.state.run_manager.get_active(conv.id) is not None:
+        if manager.get_active(conv.id) is not None:
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
                 "回答进行中，不能切换权限模式，请先停止或等待完成",
@@ -156,19 +163,19 @@ async def update_conversation(
 @router.delete("/{conversation_id}", status_code=204)
 async def delete_conversation(
     conversation_id: int,
-    request: Request,
+    manager: RunManager = Depends(get_run_manager),
+    checkpointer: Any = Depends(get_checkpointer),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     conv = await _get_owned(db, conversation_id, user)
-    if request.app.state.run_manager.get_active(conv.id) is not None:
+    if manager.get_active(conv.id) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "回答进行中，不能删除会话")
     # Runs, messages and scheduled tasks cascade via their FK ondelete rules.
     await db.delete(conv)
     await db.commit()
-    request.app.state.run_manager.discard(conv.id)
+    manager.discard(conv.id)
     # Best-effort cleanup of the LangGraph thread.
-    checkpointer = request.app.state.checkpointer
     deleter = getattr(checkpointer, "adelete_thread", None)
     if deleter is not None:
         try:
@@ -249,13 +256,13 @@ async def get_message_block(
 @router.get("/{conversation_id}/run", response_model=RunOut | None)
 async def get_run_status(
     conversation_id: int,
-    request: Request,
+    manager: RunManager = Depends(get_run_manager),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """Latest run state; lets the frontend decide whether to reattach SSE."""
     await _get_owned(db, conversation_id, user)
-    handle = request.app.state.run_manager.get(conversation_id)
+    handle = manager.get(conversation_id)
     if handle is not None:
         return RunOut(
             id=handle.run_id,
@@ -278,14 +285,15 @@ async def get_run_status(
 async def chat(
     conversation_id: int,
     body: ChatRequest,
-    request: Request,
+    factory: AgentFactory = Depends(get_agent_factory),
+    manager: RunManager = Depends(get_run_manager),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     conv = await _get_owned(db, conversation_id, user)
     handle = await start_chat(
-        request.app.state.factory,
-        request.app.state.run_manager,
+        factory,
+        manager,
         db,
         user,
         conv,
@@ -300,13 +308,13 @@ async def chat(
 @router.get("/{conversation_id}/stream")
 async def reattach_stream(
     conversation_id: int,
-    request: Request,
+    manager: RunManager = Depends(get_run_manager),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """Reattach to an in-flight run (page refresh / reconnect)."""
     await _get_owned(db, conversation_id, user)
-    handle = request.app.state.run_manager.get_active(conversation_id)
+    handle = manager.get_active(conversation_id)
     if handle is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "当前没有进行中的回答")
     return StreamingResponse(
@@ -317,12 +325,12 @@ async def reattach_stream(
 @router.post("/{conversation_id}/stop", status_code=204)
 async def stop_run(
     conversation_id: int,
-    request: Request,
+    manager: RunManager = Depends(get_run_manager),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     await _get_owned(db, conversation_id, user)
-    stopped = await request.app.state.run_manager.stop(conversation_id)
+    stopped = await manager.stop(conversation_id)
     if not stopped:
         raise HTTPException(status.HTTP_409_CONFLICT, "当前没有进行中的回答")
 
@@ -331,14 +339,15 @@ async def stop_run(
 async def resume(
     conversation_id: int,
     body: ResumeRequest,
-    request: Request,
+    factory: AgentFactory = Depends(get_agent_factory),
+    manager: RunManager = Depends(get_run_manager),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     conv = await _get_owned(db, conversation_id, user)
     handle = await resume_run(
-        request.app.state.factory,
-        request.app.state.run_manager,
+        factory,
+        manager,
         db,
         user,
         conv,

@@ -9,11 +9,11 @@ fires run once on the first tick after startup.
 
 import asyncio
 import logging
-from typing import Any
 
 from sqlalchemy import select
 
-from app.agent.runs import RunHandle
+from app.agent.factory import AgentFactory
+from app.agent.runs import RunHandle, RunManager
 from app.db import SessionLocal
 from app.models import (
     Conversation,
@@ -32,8 +32,14 @@ TICK_SECONDS = 30
 
 
 class TaskScheduler:
-    def __init__(self, app: Any, interval: int = TICK_SECONDS) -> None:
-        self.app = app
+    def __init__(
+        self,
+        factory: AgentFactory,
+        manager: RunManager,
+        interval: int = TICK_SECONDS,
+    ) -> None:
+        self.factory = factory
+        self.manager = manager
         self.interval = interval
         self._task: asyncio.Task | None = None
         self._watchers: set[asyncio.Task] = set()
@@ -96,7 +102,7 @@ class TaskScheduler:
                 await db.commit()
                 return
 
-            manager = self.app.state.run_manager
+            manager = self.manager
             if manager.get_active(conv.id) is not None:
                 if task.run_once:
                     # Keep it due and retry next tick: a once-task must still run.
@@ -122,7 +128,7 @@ class TaskScheduler:
                 # never stalls on an approval card. The conversation's own
                 # interactive mode stays untouched (read-only baselines apply).
                 handle = await start_chat(
-                    self.app.state.factory,
+                    self.factory,
                     manager,
                     db,
                     user,
