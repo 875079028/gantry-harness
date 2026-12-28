@@ -100,6 +100,7 @@ def upgrade() -> None:
     sa.Column('title', sa.String(length=128), nullable=False),
     sa.Column('model_config_id', sa.Integer(), nullable=True),
     sa.Column('permission_mode', sa.String(length=16), server_default='ask', nullable=False),
+    sa.Column('workdir', sa.String(length=512), server_default='', nullable=False),
     sa.Column('created_at', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
     sa.Column('last_message_at', sa.DateTime(), nullable=True),
     sa.ForeignKeyConstraint(['model_config_id'], ['model_configs.id'], ),

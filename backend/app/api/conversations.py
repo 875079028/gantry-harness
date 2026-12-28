@@ -35,6 +35,7 @@ from app.services.chat import (
     start_chat,
     thread_id,
 )
+from app.services.workspace import validate_workdir
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -96,6 +97,7 @@ async def create_conversation(
         title=body.title,
         model_config_id=body.model_config_id,
         permission_mode=body.permission_mode,
+        workdir=validate_workdir(user.id, body.workdir),
     )
     db.add(conv)
     await db.commit()

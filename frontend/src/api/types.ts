@@ -61,6 +61,8 @@ export interface Conversation {
   title: string;
   model_config_id: number | null;
   permission_mode: PermissionMode;
+  /** 会话的工作目录，相对工作区根（'' = 根目录）；会话创建后固定不变。 */
+  workdir: string;
   created_at: string;
   last_message_at: string | null;
 }

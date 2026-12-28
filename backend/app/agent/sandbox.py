@@ -63,7 +63,11 @@ def _docker(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
 
 
 class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
-    """Per-user long-lived container for execute(); file tools stay on the host."""
+    """Per-user long-lived container for execute(); file tools stay on the host.
+
+    Every conversation of the user shares the container: a conversation's
+    workdir only selects the directory ``docker exec`` starts in.
+    """
 
     def __init__(
         self,
@@ -73,6 +77,7 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
         uploads_dir: Path,
         skills_dir: Path,
         network: bool = True,
+        workdir: str = "",
         timeout: int = DEFAULT_TIMEOUT,
         max_output_bytes: int = MAX_OUTPUT_BYTES,
     ) -> None:
@@ -81,6 +86,10 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
         self._uploads = Path(uploads_dir)
         self._skills = Path(skills_dir)
         self._network = network
+        # Where each exec starts: the conversation's workdir inside the mounted
+        # workspace. Passed per exec (-w), never baked into the container spec,
+        # so conversations bound to different directories share one container.
+        self._workdir = f"/workspace/{workdir}" if workdir else "/workspace"
         self._default_timeout = timeout
         self._max_output_bytes = max_output_bytes
 
@@ -169,7 +178,7 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
 
     def _exec_argv(self, command: str, token: str) -> list[str]:
         return [
-            "docker", "exec", "-w", "/workspace", self._name,
+            "docker", "exec", "-w", self._workdir, self._name,
             "sh", "-c", _EXEC_WRAPPER, "sh", token, command,
         ]
 

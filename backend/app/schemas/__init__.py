@@ -149,6 +149,9 @@ class ConversationCreate(BaseModel):
     title: str = Field(default="新对话", max_length=128)
     model_config_id: int | None = None
     permission_mode: PermissionMode = PermissionMode.ASK
+    # Shell start directory relative to the workspace root ("" = root).
+    # Fixed here for the conversation's lifetime; there is no update path.
+    workdir: str = Field(default="", max_length=512)
 
 
 class ConversationUpdate(BaseModel):
@@ -164,6 +167,7 @@ class ConversationOut(BaseModel):
     title: str
     model_config_id: int | None
     permission_mode: PermissionMode
+    workdir: str
     created_at: datetime
     last_message_at: datetime | None
 

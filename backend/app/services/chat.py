@@ -94,6 +94,7 @@ async def _get_agent(
         mcp_servers,
         permission_mode=permission_mode or conv.permission_mode,
         security=security,
+        workdir=conv.workdir,
     )
 
 

@@ -3,7 +3,9 @@
 User isolation is injected here:
 - thread_id (set by the chat service) = "{user_id}:{conversation_id}"
 - /memories/ routes to a per-user namespace in the SQLite store
-- /workspace/ and /uploads/ route to per-user directories on disk
+- /workspace/ and /uploads/ route to per-user directories on disk; the
+  conversation's workdir (a sub-path of that workspace) is only where
+  ``execute`` starts, the /workspace/ root itself never moves
 Global capabilities (admin-managed):
 - /skills/ routes to the enabled-skills view; skills=["/skills/"] loads them
 - enabled MCP servers contribute tools via langchain-mcp-adapters
@@ -115,12 +117,22 @@ def _knowledge_prompt_section(metas: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _system_prompt(
-    sandboxed: bool, mcp_section: str = "", knowledge_section: str = ""
-) -> str:
-    shell = _SHELL_SANDBOX if sandboxed else _SHELL_LOCAL
+def _shell_prompt(sandboxed: bool, workdir: str) -> str:
+    """Shell paragraph of the system prompt, plus the bound start directory."""
+    base = _SHELL_SANDBOX if sandboxed else _SHELL_LOCAL
+    if not workdir:
+        return base
     return (
-        f"{SYSTEM_PROMPT_RULES}\n{shell}\n\n当前运行环境：{_OS_INFO}"
+        f"{base}\n- 本会话绑定的初始工作目录是 /workspace/{workdir}：shell 的相对路径基于它解析，"
+        "任务相关文件请放在该目录下；/workspace/ 虚拟根仍是整个工作区，其他目录照常可访问。"
+    )
+
+
+def _system_prompt(
+    sandboxed: bool, workdir: str, mcp_section: str = "", knowledge_section: str = ""
+) -> str:
+    return (
+        f"{SYSTEM_PROMPT_RULES}\n{_shell_prompt(sandboxed, workdir)}\n\n当前运行环境：{_OS_INFO}"
         f"{mcp_section}{knowledge_section}"
     )
 
@@ -220,10 +232,12 @@ class AgentFactory:
         mcp_servers: list[McpServer] | None = None,
         permission_mode: str = PermissionMode.ASK,
         security: dict | None = None,
+        workdir: str = "",
     ) -> Any:
         security = security or {}
         # Sandbox mode is part of the cache key: toggling it (or the image
-        # becoming ready) rebuilds the agent on the next run.
+        # becoming ready) rebuilds the agent on the next run. So is the
+        # workdir: backends are built around it.
         sandboxed = security.get("sandbox_enabled", True) and await ensure_sandbox_ready()
         key = (
             user_id,
@@ -233,6 +247,7 @@ class AgentFactory:
             self.capabilities_version,
             permission_mode,
             sandboxed,
+            workdir,
         )
         agent = self._cache.get(key)
         if agent is not None:
@@ -247,6 +262,7 @@ class AgentFactory:
             permission_mode,
             security,
             sandboxed,
+            workdir,
         )
         self._cache[key] = agent
         while len(self._cache) > self.max_cached:
@@ -263,6 +279,7 @@ class AgentFactory:
         permission_mode: str,
         security: dict,
         sandboxed: bool,
+        workdir: str,
     ) -> Any:
         # Thinking params are injected per provider; params_json overrides them.
         model_kwargs = merge_model_kwargs(
@@ -284,12 +301,18 @@ class AgentFactory:
         )
         workspace = settings.workspace_dir(user_id)
         workspace.mkdir(parents=True, exist_ok=True)
+        # The conversation's start directory. Recreated when deleted after the
+        # conversation was bound: the bind mount exposes it at once, so
+        # `docker exec -w` never fails on a missing path.
+        start_dir = workspace / workdir if workdir else workspace
+        start_dir.mkdir(parents=True, exist_ok=True)
         uploads = settings.uploads_dir(user_id)
         uploads.mkdir(parents=True, exist_ok=True)
         # Shell execution is not path-routable: CompositeBackend always
         # delegates execute() to the default backend. Sandboxed mode runs it
-        # in a per-user Docker container; otherwise it falls back to the
-        # host shell rooted at the user's workspace.
+        # in a per-user Docker container; otherwise it falls back to the host
+        # shell. Both start in the conversation's directory while the
+        # /workspace/ root stays the user's workspace.
         default = (
             DockerSandbox(
                 workspace,
@@ -297,10 +320,11 @@ class AgentFactory:
                 uploads_dir=uploads,
                 skills_dir=enabled_view_dir(),
                 network=security.get("sandbox_network", True),
+                workdir=workdir,
             )
             if sandboxed
             else LocalShellBackend(
-                root_dir=str(workspace),
+                root_dir=str(start_dir),
                 virtual_mode=True,
                 inherit_env=True,
             )
@@ -340,6 +364,7 @@ class AgentFactory:
             tools=tools,
             system_prompt=_system_prompt(
                 sandboxed,
+                workdir,
                 _mcp_prompt_section(mcp_groups),
                 _knowledge_prompt_section(kb_metas),
             ),

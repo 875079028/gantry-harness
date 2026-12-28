@@ -466,6 +466,48 @@ body {
   white-space: nowrap;
 }
 
+/* Sender bottom bar (antd-x footer slot): chips on the left, the default
+   send button on the right. The content row keeps only the textarea, so the
+   chips sit closer to the text than antd-x's default gap. */
+.chat-input .ant-sender .ant-sender-content {
+  padding-block-end: 4px;
+}
+
+.chat-sender-footer {
+  row-gap: 6px;
+}
+
+.chat-sender-actions {
+  display: flex;
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+/* Chips use antd's middle size (32px) so they line up with the attach button
+   and the send button; widths are fixed so switching values never resizes. */
+.chat-sender-footer .mode-select {
+  width: 136px;
+}
+
+.chat-sender-footer .workdir-select {
+  width: 220px;
+}
+
+/* Locked once the conversation exists: reads as a plain display chip rather
+   than a greyed-out control, so the current directory stays legible. */
+.chat-sender-footer .workdir-select.ant-select-disabled .ant-select-selector {
+  background: #fff;
+  cursor: default;
+}
+
+.chat-sender-footer .workdir-select.ant-select-disabled .ant-select-selection-item {
+  color: #6b7280;
+}
+
+.chat-sender-footer .workdir-select.ant-select-disabled .ant-select-arrow {
+  display: none;
+}
+
 .chat-messages-wrap {
   position: relative;
   flex: 1;
@@ -525,46 +567,25 @@ body {
   background: #eef2ff !important;
 }
 
-/* Permission-mode dropdown beside the attach button: same borderless look. */
-.mode-select {
-  color: #6b7280;
-}
-
-.mode-select .ant-select-selection-item {
-  font-size: 13px;
-}
-
-.mode-select:hover {
-  color: #4f46e5;
-}
-
-.mode-select.ant-select-disabled {
-  color: #d1d5db;
-}
-
-/* 手机端 Sender：单行 flex 被 prefix 控件挤压，输入框又窄又高。
-   改为两行：输入框独占首行，附件/权限控件与发送按钮居次行。PC 端不受影响。 */
+/* 手机端 Sender：chips 在底栏自动折行，发送按钮始终靠右；底栏左右内边距
+   收窄，目录 chip 伸缩占满剩余宽度（长路径省略）。 */
 @media (max-width: 768px) {
   .chat-empty {
     padding: 0 12px;
   }
 
+  .chat-input .ant-sender .ant-sender-footer {
+    padding-inline: 6px;
+  }
+
+  .chat-sender-footer .workdir-select {
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
+  }
+
   .chat-input {
     padding: 8px 12px 12px;
-  }
-
-  .chat-input .ant-sender-content {
-    flex-wrap: wrap;
-    row-gap: 4px;
-  }
-
-  .chat-input .ant-sender-input {
-    flex: 1 1 100%;
-    order: -1;
-  }
-
-  .chat-input .ant-sender-actions-list {
-    margin-inline-start: auto;
   }
 }
 

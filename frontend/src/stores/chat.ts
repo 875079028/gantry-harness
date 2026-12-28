@@ -18,6 +18,14 @@ export type RunStatus = 'idle' | 'running' | 'waiting_user';
 const CONV_PAGE_SIZE = 20;
 const MSG_PAGE_SIZE = 20;
 
+/** The fetched page, plus the open conversation when the page dropped it
+ *  (paged out or filtered by the sidebar search): the header and the picker
+ *  read title / workdir from the list, so it must stay reachable. */
+function withActive(page: Conversation[], current: Conversation[], activeId: number | null) {
+  const active = current.find((c) => c.id === activeId);
+  return active && !page.some((c) => c.id === active.id) ? [active, ...page] : page;
+}
+
 export interface ChatState {
   conversations: Conversation[];
   convHasMore: boolean;
@@ -35,13 +43,17 @@ export interface ChatState {
   draftPermissionMode: PermissionMode;
   // Model picked before the first message creates the conversation.
   draftModelConfigId: number | null;
+  // Shell start directory picked before the first message creates the
+  // conversation ('' = workspace root); fixed once the conversation exists.
+  draftWorkdir: string;
 
   loadConversations: () => Promise<void>;
   loadMoreConversations: () => Promise<void>;
   searchConversations: (query: string) => Promise<void>;
   loadModels: () => Promise<void>;
   createConversation: () => Promise<number | null>;
-  selectConversation: (id: number) => Promise<void>;
+  /** Resolves to false when the conversation turned out to be missing. */
+  selectConversation: (id: number) => Promise<boolean>;
   loadMoreMessages: () => Promise<void>;
   checkBackendRun: () => Promise<void>;
   deleteConversation: (id: number) => Promise<void>;
@@ -50,6 +62,7 @@ export interface ChatState {
   ) => Promise<void>;
   setDraftPermissionMode: (mode: PermissionMode) => void;
   setDraftModelConfigId: (id: number) => void;
+  setDraftWorkdir: (workdir: string) => void;
   send: (content: string, attachments?: UploadedFile[]) => Promise<void>;
   stop: () => Promise<void>;
   resumeInterrupt: (
@@ -399,6 +412,7 @@ export const useChat = create<ChatState>((set, get) => {
     loadingMessages: false,
     draftPermissionMode: 'ask',
     draftModelConfigId: null,
+    draftWorkdir: '',
 
     loadConversations: async () => {
       if (get().convLoading) return;
@@ -410,7 +424,10 @@ export const useChat = create<ChatState>((set, get) => {
         const conversations = await api<Conversation[]>(
           `/conversations?limit=${limit}&offset=0${q ? `&q=${encodeURIComponent(q)}` : ''}`,
         );
-        set({ conversations, convHasMore: conversations.length === limit });
+        set((s) => ({
+          conversations: withActive(conversations, s.conversations, s.activeId),
+          convHasMore: conversations.length === limit,
+        }));
       } finally {
         set({ convLoading: false });
       }
@@ -452,7 +469,7 @@ export const useChat = create<ChatState>((set, get) => {
     },
 
     createConversation: async () => {
-      const { models, draftModelConfigId } = get();
+      const { models, draftModelConfigId, draftPermissionMode, draftWorkdir } = get();
       // Draft may reference a model deleted meanwhile: fall back to default.
       const picked =
         models.find((m) => m.id === draftModelConfigId) ?? models.find((m) => m.is_default);
@@ -460,19 +477,21 @@ export const useChat = create<ChatState>((set, get) => {
         method: 'POST',
         body: JSON.stringify({
           model_config_id: picked?.id ?? null,
-          permission_mode: get().draftPermissionMode,
+          permission_mode: draftPermissionMode,
+          workdir: draftWorkdir,
         }),
       });
       set((s) => ({ conversations: [conv, ...s.conversations] }));
-      // The draft permission mode was consumed by this conversation; reset it
-      // so the next new chat does not silently inherit "allow all".
-      set({ draftPermissionMode: 'ask' });
+      // The draft settings were consumed by this conversation; reset them so
+      // the next new chat does not silently inherit "allow all" or a project
+      // directory.
+      set({ draftPermissionMode: 'ask', draftWorkdir: '' });
       await get().selectConversation(conv.id);
       return conv.id;
     },
 
     selectConversation: async (id) => {
-      if (get().activeId === id) return;
+      if (get().activeId === id) return true;
       session.close();
       set({
         activeId: id,
@@ -481,7 +500,26 @@ export const useChat = create<ChatState>((set, get) => {
         runStatus: 'idle',
         loadingMessages: true,
       });
+      // Title and workdir are needed before the messages load, and a deep
+      // link may name a conversation outside the loaded list (paged out or
+      // hidden by the sidebar search): fetch it and keep the list in sync.
+      const conv =
+        get().conversations.find((c) => c.id === id) ??
+        (await api<Conversation>(`/conversations/${id}`).catch(() => null));
+      if (get().activeId !== id) return false;
+      if (conv === null) {
+        // Deleted meanwhile (or never existed): land on a new chat instead
+        // of an empty, headerless conversation.
+        set({ activeId: null, messages: [], loadingMessages: false });
+        return false;
+      }
+      set((s) => ({
+        conversations: s.conversations.some((c) => c.id === conv.id)
+          ? s.conversations.map((c) => (c.id === conv.id ? conv : c))
+          : [conv, ...s.conversations],
+      }));
       await loadAndAttach(id);
+      return true;
     },
 
     loadMoreMessages: async () => {
@@ -561,6 +599,8 @@ export const useChat = create<ChatState>((set, get) => {
     setDraftPermissionMode: (mode) => set({ draftPermissionMode: mode }),
 
     setDraftModelConfigId: (id) => set({ draftModelConfigId: id }),
+
+    setDraftWorkdir: (workdir) => set({ draftWorkdir: workdir }),
 
     send: async (content, attachments = []) => {
       const text = content.trim();
@@ -669,6 +709,7 @@ export const useChat = create<ChatState>((set, get) => {
         msgHasMore: false,
         runStatus: 'idle',
         draftPermissionMode: 'ask',
+        draftWorkdir: '',
       });
     },
   };

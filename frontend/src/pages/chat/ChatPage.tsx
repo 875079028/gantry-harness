@@ -22,10 +22,12 @@ import type { BubbleListRef, RoleType } from '@ant-design/x/es/bubble/interface'
 import type { SenderRef } from '@ant-design/x/es/sender';
 import { Alert, Avatar, Button, Drawer, Flex, Select, Spin, Tag, Tooltip, Upload, message } from 'antd';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import BlocksRenderer, { GeneratedFilesRow, generatedFilesOf } from '../../components/chat/BlocksRenderer';
 import { FilePreviewContext } from '../../components/chat/FileLink';
 import FilePanel from '../../components/chat/FilePanel';
 import FilePreviewDrawer, { type PreviewFile } from '../../components/chat/FilePreviewDrawer';
+import WorkdirPicker from '../../components/chat/WorkdirPicker';
 import { api } from '../../api/client';
 import type { Message, PermissionMode, UploadedFile } from '../../api/types';
 import { useChat } from '../../stores/chat';
@@ -192,10 +194,13 @@ export default function ChatPage() {
     loadMoreMessages,
     draftPermissionMode,
     draftModelConfigId,
+    draftWorkdir,
     loadModels,
     patchConversation,
     setDraftPermissionMode,
     setDraftModelConfigId,
+    setDraftWorkdir,
+    selectConversation,
     send,
     stop,
     checkBackendRun,
@@ -226,6 +231,11 @@ export default function ChatPage() {
   // null = 该配置未声明输入类型，按文本+图片处理。
   const supportsImage = (currentModel?.input_modalities ?? ['text', 'image']).includes('image');
   const permissionMode: PermissionMode = active?.permission_mode ?? draftPermissionMode;
+  // Fixed at creation: an existing conversation always shows its own value,
+  // never a draft left over from a previous new chat.
+  const workdir = active?.workdir ?? draftWorkdir;
+
+  const [searchParams, setSearchParams] = useSearchParams();
 
   // content 直接引用 store 的 Message 对象：未变化的消息浅比较相等，
   // Bubble.List 的逐项 memo 才不会在流式 delta 时重渲染整列。
@@ -237,6 +247,33 @@ export default function ChatPage() {
   useEffect(() => {
     void loadModels();
   }, [loadModels]);
+
+  // /chat?conv=<id> → active conversation: covers refresh, shared links and
+  // browser history. An unknown id falls back to a new chat (selectConversation
+  // resets on 404; the sync effect below then drops the param).
+  const convParam = searchParams.get('conv');
+  useEffect(() => {
+    if (convParam === null) return;
+    const id = Number(convParam);
+    if (Number.isInteger(id) && id > 0) {
+      // Live store read: on a fresh mount the restore below has already
+      // switched the store, but this render's closure still holds the old id.
+      if (useChat.getState().activeId !== id) void selectConversation(id);
+    } else {
+      setSearchParams({}, { replace: true });
+    }
+  }, [convParam, selectConversation, setSearchParams]);
+
+  // Active conversation → /chat?conv=<id>, so the address bar always names the
+  // open conversation. Live store read for the same reason as above: the two
+  // effects run within one commit, closures lag behind the store.
+  useEffect(() => {
+    const current = searchParams.get('conv');
+    const active = useChat.getState().activeId;
+    const next = active === null ? null : String(active);
+    if (current === next) return;
+    setSearchParams(next === null ? {} : { conv: next }, { replace: true });
+  }, [activeId, searchParams, setSearchParams]);
 
   // Scheduled tasks fire server-side: while this conversation sits idle,
   // poll for a backend-triggered run so it streams in without a refresh.
@@ -548,11 +585,13 @@ export default function ChatPage() {
                   ? '请先在上方回复问题、审批操作或确认是否继续'
                   : '输入消息，Enter 发送，Shift+Enter 换行，可粘贴文件'
               }
-              prefix={
-                // Sender's content onMouseDown force-focuses its textarea, which
-                // blurs the Select and closes its dropdown. Stop the bubble so
-                // prefix controls keep their own focus.
-                <Flex align="center" gap={2} onMouseDown={(e) => e.stopPropagation()}>
+              autoSize={{ minRows: 3, maxRows: 10 }}
+              // antd-x hands the default action buttons to the footer render
+              // function; suffix={false} keeps them out of the content row, so
+              // the chips and the send button share one bar like antd-x's demos.
+              suffix={false}
+              footer={(actions) => (
+                <Flex align="center" gap={6} wrap className="chat-sender-footer">
                   <Upload
                     accept={`${IMAGE_ACCEPT},${DOC_ACCEPT}`}
                     multiple
@@ -581,13 +620,17 @@ export default function ChatPage() {
                       </span>
                     </Tooltip>
                   </Upload>
+                  {/* Always on display as the chip's own label; pickable only
+                      for a new chat, locked once the conversation exists. */}
+                  <WorkdirPicker
+                    value={workdir}
+                    disabled={activeId !== null}
+                    onChange={setDraftWorkdir}
+                  />
                   {/* Mode hint lives inside the dropdown footer: a wrapping Tooltip
                       would fight with the dropdown popup and break selection. */}
                   <Select<PermissionMode>
                     className="mode-select"
-                    variant="borderless"
-                    size="small"
-                    style={{ width: 132 }}
                     popupMatchSelectWidth={false}
                     value={permissionMode}
                     disabled={busy}
@@ -631,8 +674,9 @@ export default function ChatPage() {
                       },
                     ]}
                   />
+                  <span className="chat-sender-actions">{actions}</span>
                 </Flex>
-              }
+              )}
             />
           </div>
         </div>

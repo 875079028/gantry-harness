@@ -174,6 +174,10 @@ class Conversation(Base):
     permission_mode: Mapped[str] = mapped_column(
         String(16), default=PermissionMode.ASK, server_default=PermissionMode.ASK
     )
+    # Shell start directory, fixed at creation: a posix path relative to the
+    # user's workspace root ("" = root). It never changes what the file tools
+    # can see, only where ``execute`` starts.
+    workdir: Mapped[str] = mapped_column(String(512), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     last_message_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
