@@ -48,9 +48,10 @@ _KILL_WRAPPER = (
 
 # runc cannot fork the exec init when the pids cgroup is full (leaked background
 # servers). The command never ran, so restart + retry once is safe. Match only
-# fork-failure signatures, never ordinary command errors.
+# fork-failure signatures, never ordinary command errors. Compared lowercase:
+# runc reports "Resource temporarily unavailable" with a capital R.
 _EXEC_INFRA_MARKERS = (
-    "procReady not received",
+    "procready not received",
     "resource temporarily unavailable",
 )
 
@@ -146,14 +147,19 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
 
     # ---------- self-healing ----------
 
-    def _recover_exhausted(self, exit_code: int, stderr: str) -> bool:
+    def _recover_exhausted(self, exit_code: int, output: str) -> bool:
         """Restart the container when exec failed on PID exhaustion (exit 128).
 
         Returns True if the caller should retry the exec once. Leaked nohup/&
         preview servers accumulate over the container's lifetime; a restart
         reaps them all (workspace is a bind mount, files are untouched).
+
+        The OCI fork-failure message lands on stdout with some Docker CLI
+        versions and on stderr with others, so callers pass both streams.
         """
-        if exit_code != 128 or not any(m in stderr for m in _EXEC_INFRA_MARKERS):
+        if exit_code != 128 or not any(
+            m in output.lower() for m in _EXEC_INFRA_MARKERS
+        ):
             return False
         log.warning("沙箱 %s 进程数耗尽（exec 无法 fork），重启容器后重试", self._name)
         _docker("restart", self._name, timeout=90)
@@ -212,13 +218,13 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
             raise ValueError(msg)
         return effective
 
-    def execute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
-        """Sync entry point required by SandboxBackendProtocol.
+        def execute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
+            """Sync entry point required by SandboxBackendProtocol.
 
-        The agent runtime is fully async and goes through ``aexecute``; this
-        wrapper serves synchronous callers (no running event loop).
-        """
-        return asyncio.run(self.aexecute(command, timeout=timeout))
+            The agent runtime is fully async and goes through ``aexecute``; this
+            wrapper serves synchronous callers (no running event loop).
+            """
+            return asyncio.run(self.aexecute(command, timeout=timeout))
 
     async def aexecute(
         self, command: str, *, timeout: int | None = None
@@ -243,8 +249,9 @@ class DockerSandbox(FilesystemBackend, SandboxBackendProtocol):
             )
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), effective)
+            combined = (stdout + stderr).decode(errors="replace")
             if await asyncio.to_thread(
-                self._recover_exhausted, proc.returncode, stderr.decode(errors="replace")
+                self._recover_exhausted, proc.returncode, combined
             ):
                 proc = await asyncio.create_subprocess_exec(
                     *self._exec_argv(command, token),
