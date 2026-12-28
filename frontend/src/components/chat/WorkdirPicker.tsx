@@ -105,6 +105,9 @@ export default function WorkdirPicker({
   const picker = (
     <TreeSelect
       className="workdir-select"
+      // The picker sits in the sender footer at the viewport bottom: open
+      // upward directly, instead of rendering down first and flipping up.
+      placement="topLeft"
       popupMatchSelectWidth={280}
       listHeight={320}
       treeNodeLabelProp="display"
